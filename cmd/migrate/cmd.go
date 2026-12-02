@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 
@@ -79,20 +80,7 @@ func (m *migrator) Run(ctx context.Context) error {
 	goose.SetLogger(newLogger(m.log))
 	goose.SetVerbose(true)
 
-	store, err := database.NewStore(database.DialectPostgres, "im_thread_schema_version")
-	if err != nil {
-		return err
-	}
-
-	noopDialect := goose.Dialect("")
-
-	provider, err := goose.NewProvider(
-		noopDialect,
-		db,
-		migrations.EmbedMigrations,
-		goose.WithStore(store),
-		goose.WithAllowOutofOrder(true),
-	)
+	provider, err := newProvider(db)
 	if err != nil {
 		return err
 	}
@@ -111,6 +99,23 @@ func (m *migrator) Run(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// newProvider builds the goose provider the migrate command runs: embedded
+// migrations, the service's version table and out-of-order apply (a migration
+// merged with an older version than the newest applied one still runs).
+func newProvider(db *sql.DB, opts ...goose.ProviderOption) (*goose.Provider, error) {
+	store, err := database.NewStore(database.DialectPostgres, "im_thread_schema_version")
+	if err != nil {
+		return nil, err
+	}
+
+	opts = append([]goose.ProviderOption{
+		goose.WithStore(store),
+		goose.WithAllowOutofOrder(true),
+	}, opts...)
+
+	return goose.NewProvider(goose.Dialect(""), db, migrations.EmbedMigrations, opts...)
 }
 
 type migrateLogger struct {
