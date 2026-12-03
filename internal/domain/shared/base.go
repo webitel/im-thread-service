@@ -4,6 +4,7 @@
 package shared
 
 import (
+	"cmp"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,11 +30,37 @@ type ViaInfo struct {
 	Type string
 }
 
+// IssuerWebitel is the issuer of internal Webitel users (operators). Any other
+// issuer denotes an external contact.
+const IssuerWebitel = "webitel"
+
 type Identity struct {
-	Issuer   string
-	Name     string
+	Issuer string
+	// Name is the real name, shown everywhere inside Webitel.
+	Name string
+	// ChatName is the operator's chat display name (wbt_user.chat_name) shown to
+	// external contacts instead of Name. Empty when the operator has none.
 	ChatName string
 	ViaInfo  *ViaInfo
+}
+
+// IsExternal reports whether the identity belongs to a contact outside Webitel.
+func (i *Identity) IsExternal() bool {
+	return i != nil && i.Issuer != IssuerWebitel
+}
+
+// DisplayNameFor returns the name of i as seen by viewer: an external viewer sees
+// an operator's (iss=webitel) ChatName when it is set; everyone else sees Name.
+func (i *Identity) DisplayNameFor(viewer *Identity) string {
+	if i == nil {
+		return ""
+	}
+
+	if i.Issuer == IssuerWebitel && viewer.IsExternal() {
+		return cmp.Or(i.ChatName, i.Name)
+	}
+
+	return i.Name
 }
 
 type Peer struct {
