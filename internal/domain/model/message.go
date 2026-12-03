@@ -490,6 +490,7 @@ func (m *Message) WithEditedEvent(ctx context.Context) *Message {
 		Body:       m.Body,
 		Type:       m.Type.String(),
 		Revision:   m.Version,
+		Seq:        m.Seq,
 		CreatedAt:  m.CreatedAt,
 		OccurredAt: m.UpdatedAt,
 		Metadata:   maps.Clone(m.Metadata),

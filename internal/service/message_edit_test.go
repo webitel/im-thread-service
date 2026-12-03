@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"strings"
@@ -90,6 +91,38 @@ func TestEditMessage(t *testing.T) {
 		}
 
 		require.ElementsMatch(t, []uuid.UUID{editorID, recipientID}, contactIDs)
+	})
+
+	t.Run("edited event carries the edited message seq on the wire", func(t *testing.T) {
+		t.Parallel()
+
+		// The fake store echoes the message back, standing in for the edited row.
+		const seq int64 = 42
+
+		outbox := &fakeOutboxStore{}
+		svc := newEditTestService(&fakeMessageStore{}, outbox)
+
+		msg := newMsg()
+		msg.Seq = seq
+
+		out, err := svc.EditMessage(context.Background(), msg)
+		require.NoError(t, err)
+		require.Equal(t, seq, out.Seq)
+
+		require.Len(t, outbox.published, 1)
+		edited, ok := outbox.published[0].event.(*event.MessageEdited)
+		require.True(t, ok, "published event must be *event.MessageEdited")
+		require.Equal(t, seq, edited.Seq)
+
+		// The outbox payload is what delivery decodes: seq must be on the wire.
+		ev, err := edited.ToOutbox()
+		require.NoError(t, err)
+
+		var wire struct {
+			Seq int64 `json:"seq"`
+		}
+		require.NoError(t, json.Unmarshal(ev.Payload, &wire))
+		require.Equal(t, seq, wire.Seq)
 	})
 
 	t.Run("store rejection (not author / closed chat / missing) is propagated and emits nothing", func(t *testing.T) {
