@@ -260,7 +260,7 @@ func (m *messageStore) EditMessage(ctx context.Context, msg *model.Message) (*mo
 			where m.id = t.id
 			returning
 				m.id, m.domain_id, m.thread_id, m.member_id, m.type, m.body, m.metadata,
-				m.created_at, m.updated_at, m.edited
+				m.created_at, m.updated_at, m.edited, m.seq
 		),
 		revision as (
 			insert into im_message.message_revisions
@@ -271,9 +271,10 @@ func (m *messageStore) EditMessage(ctx context.Context, msg *model.Message) (*mo
 			from updated u
 			join target t on t.id = u.id
 		)
+		-- seq is nullable in the schema; a missing one must not fail the edit.
 		select
 			u.id, u.domain_id, u.thread_id, u.member_id, u.type, u.body, u.metadata,
-			u.created_at, u.updated_at, u.edited,
+			u.created_at, u.updated_at, u.edited, coalesce(u.seq, 0) as seq,
 			t.rev_count + 2 as version
 		from updated u
 		join target t on t.id = u.id

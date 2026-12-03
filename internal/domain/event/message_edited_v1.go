@@ -23,6 +23,7 @@ type MessageEdited struct {
 	Body             string            `json:"body"`
 	Type             string            `json:"type"` // text|document|image|system|interactive|location|contact
 	Revision         int32             `json:"version"`
+	Seq              int64             `json:"seq,omitempty"` // per-thread message seq; an edit keeps it
 	CreatedAt        time.Time         `json:"created_at"`
 	OccurredAt       time.Time         `json:"occurred_at"`
 	Metadata         map[string]any    `json:"metadata,omitempty"`
