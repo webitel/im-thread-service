@@ -162,3 +162,85 @@ func TestSearchLeftQuery_WithIDsFilter_Empty_NoOp(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, stripSpaces(sql), stripSpaces("t.id IN ("))
 }
+
+func TestSearchLeftQuery_Subject_ComputedFromOwnDirectTitle(t *testing.T) {
+	t.Parallel()
+
+	sql, _, err := NewSearchLeftQueryObject(uuid.New()).
+		WithFields([]string{"id", "subject"}).
+		ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "im_thread.direct_settings ds on ds.thread_dialog_id = lm.id")
+	assertSQLContains(t, sql, "coalesce(case when t.kind = 1 then ds.title else t.subject end, '') as subject")
+}
+
+func TestSearchLeftQuery_WithSearchFilter(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		term      string
+		wantMatch bool
+	}{
+		{name: "matches name", term: "john_1%", wantMatch: true},
+		{name: "empty is no-op", term: ""},
+		{name: "invalid utf8 is no-op", term: "\xff"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			sql, args, err := NewSearchLeftQueryObject(uuid.New()).
+				WithFields([]string{"id"}).
+				WithSearchFilter(tt.term).
+				ToSQL()
+			require.NoError(t, err)
+
+			if !tt.wantMatch {
+				assert.NotContains(t, sql, "ilike")
+				assert.NotContains(t, sql, "direct_settings")
+
+				return
+			}
+
+			assertSQLContains(t, sql, "coalesce(case when t.kind = 1 then ds.title else t.subject end, '') ilike $2")
+			assertSQLContains(t, sql, "ds.thread_dialog_id = lm.id")
+			assert.Contains(t, argValues(args), `%john\_1\%%`)
+		})
+	}
+}
+
+func TestSearchLeftQuery_Sort(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		sort    string
+		wantSQL string
+	}{
+		{name: "default ended desc", wantSQL: "ORDER BY lm.left_at DESC, lm.id ASC"},
+		{name: "duration", sort: "-duration", wantSQL: "ORDER BY (lm.left_at - lm.joined_at) DESC, lm.id ASC"},
+		{name: "started", sort: "+created_at", wantSQL: "ORDER BY lm.joined_at ASC, lm.id ASC"},
+		{name: "ended", sort: "+updated_at", wantSQL: "ORDER BY lm.left_at ASC, lm.id ASC"},
+		{name: "name", sort: "+subject", wantSQL: "ORDER BY coalesce(case when t.kind = 1 then ds.title else t.subject end, '') ASC, lm.id ASC"},
+		{name: "queue", sort: "-queue_name", wantSQL: "ORDER BY qr.name DESC NULLS LAST, lm.id ASC"},
+		{name: "source", sort: "+source_name", wantSQL: "ORDER BY src.name ASC NULLS LAST, lm.id ASC"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			sql, _, err := NewSearchLeftQueryObject(uuid.New()).
+				WithFields([]string{"id"}).
+				WithSort(tt.sort).
+				ToSQL()
+			require.NoError(t, err)
+
+			assertSQLContains(t, sql, tt.wantSQL)
+			assert.NotContains(t, sql, "as duration")
+		})
+	}
+}

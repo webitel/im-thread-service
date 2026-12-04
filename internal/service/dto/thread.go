@@ -69,6 +69,7 @@ type (
 		Kinds    []model.ThreadKind
 		Tags     []string
 		IDs      []uuid.UUID
+		Q        string
 		Size     int
 		Sort     string
 		Page     int

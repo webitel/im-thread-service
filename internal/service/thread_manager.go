@@ -321,6 +321,7 @@ func (t *ThreadManagementService) SearchLeft(ctx context.Context, req *dto.Searc
 		WithKindFilter(req.Kinds...).
 		WithTagsFilter(req.MemberID, req.Tags...).
 		WithIDsFilter(req.IDs...).
+		WithSearchFilter(req.Q).
 		WithLimit(req.Size).
 		WithSort(req.Sort).
 		WithOffset(req.Page)

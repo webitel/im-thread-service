@@ -2,6 +2,8 @@ package queryobject
 
 import (
 	"fmt"
+	"slices"
+	"unicode/utf8"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
@@ -14,6 +16,12 @@ const (
 	searchLeftLinkLastMessageLateral
 	searchLeftLinkSource
 	searchLeftLinkQueue
+	searchLeftLinkDirectSettings
+)
+
+var searchLeftSubjectExpr = fmt.Sprintf(
+	"coalesce(case when %[1]s.kind = %[2]d then %[3]s.title else %[1]s.subject end, '')",
+	threadAlias, model.ThreadDirect, threadDirectSettingsAlias,
 )
 
 type searchLeftQueryObject struct {
@@ -92,9 +100,15 @@ func (q *searchLeftQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			sortable:    true,
 		},
 		"subject": {
-			sqlExpr:     "t.subject",
-			aliasedExpr: "t.subject as subject",
-			sortable:    true,
+			sqlExpr:      searchLeftSubjectExpr,
+			aliasedExpr:  searchLeftSubjectExpr + " as subject",
+			requiresJoin: searchLeftLinkDirectSettings,
+			sortable:     true,
+		},
+		"duration": {
+			sqlExpr:  "(lm.left_at - lm.joined_at)",
+			sortable: true,
+			sortOnly: true,
 		},
 		"description": {
 			sqlExpr:     "t.description",
@@ -153,6 +167,10 @@ func (q *searchLeftQueryObject) FieldsMetadata() map[string]fieldMetadata {
 }
 
 func (q *searchLeftQueryObject) EnsureJoins(requiredJoin int) {
+	if requiredJoin&searchLeftLinkDirectSettings != 0 {
+		q.linkDirectSettings()
+	}
+
 	if requiredJoin&searchLeftLinkMembersLateral != 0 {
 		q.linkMembersLateral()
 	}
@@ -175,7 +193,15 @@ func (q *searchLeftQueryObject) ToSQL() (string, []any, error) {
 		q.builder = q.builder.OrderBy("lm.left_at DESC")
 	}
 
+	if !slices.ContainsFunc(q.sortFields, isIDSort) {
+		q.sortFields = append(q.sortFields, "+id")
+	}
+
 	return q.baseQueryObject.ToSQL()
+}
+
+func isIDSort(sort string) bool {
+	return len(sort) > 1 && sort[1:] == "id"
 }
 
 func (q *searchLeftQueryObject) WithDomainIDFilter(id int) *searchLeftQueryObject {
@@ -190,6 +216,19 @@ func (q *searchLeftQueryObject) WithKindFilter(kinds ...model.ThreadKind) *searc
 	if len(kinds) != 0 {
 		q.builder = q.builder.Where(squirrel.Eq{"t.kind": kinds})
 	}
+
+	return q
+}
+
+// WithSearchFilter narrows results to threads whose name, as the member saw it, contains term
+// case-insensitively. Empty or invalid UTF-8 term is a no-op.
+func (q *searchLeftQueryObject) WithSearchFilter(term string) *searchLeftQueryObject {
+	if term == "" || !utf8.ValidString(term) {
+		return q
+	}
+
+	q.EnsureJoins(searchLeftLinkDirectSettings)
+	q.builder = q.builder.Where(searchLeftSubjectExpr+" ilike ?", LikeContains(term))
 
 	return q
 }
@@ -222,6 +261,20 @@ func (q *searchLeftQueryObject) WithTagsFilter(memberID uuid.UUID, tags ...strin
 	)
 
 	return q
+}
+
+func (q *searchLeftQueryObject) linkDirectSettings() {
+	if q.join&searchLeftLinkDirectSettings != 0 {
+		return
+	}
+
+	q.join |= searchLeftLinkDirectSettings
+	q.builder = q.builder.LeftJoin(fmt.Sprintf(
+		"%s %s on %s.thread_dialog_id = lm.id",
+		DirectSettingsTable,
+		threadDirectSettingsAlias,
+		threadDirectSettingsAlias,
+	))
 }
 
 func (q *searchLeftQueryObject) linkMembersLateral() {
