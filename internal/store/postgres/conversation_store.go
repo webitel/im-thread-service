@@ -36,7 +36,9 @@ func (s *conversationStore) Open(ctx context.Context, conv *model.Conversation) 
 
 	// The thread row is locked first, the same order as
 	// ThreadStore.LockForUpdate, so an Open never deadlocks with a writer that
-	// holds the thread. It is selected with its domain and the first message
+	// holds the thread. FOR NO KEY UPDATE, the lock a message insert already
+	// takes on the thread (last_seq), so it does not wait on the foreign key
+	// checks (FOR KEY SHARE) of transactions that insert rows of the thread. It is selected with its domain and the first message
 	// with its thread, so nothing of another domain or thread is ever linked.
 	// A taken id or an already open conversation inserts nothing instead of
 	// failing, which keeps the caller's transaction usable. created_at is the
@@ -47,7 +49,7 @@ func (s *conversationStore) Open(ctx context.Context, conv *model.Conversation) 
 			select id, domain_id
 			from im_thread.thread
 			where id = @ThreadID and domain_id = @DomainID
-			for update
+			for no key update
 		),
 		ins as (
 			insert into im_thread.conversation (id, domain_id, thread_id, created_at, first_message_id)
@@ -198,15 +200,15 @@ func (s *conversationStore) Close(ctx context.Context, id uuid.UUID, domainID in
 		"Reason":   string(reason),
 	}
 
-	// The thread row is locked first, the same order as
-	// ThreadStore.LockForUpdate and Open, so a Close never deadlocks with a
-	// writer that holds the thread.
+	// The thread row is locked first (FOR NO KEY UPDATE, see Open), the same
+	// order as ThreadStore.LockForUpdate and Open, so a Close never deadlocks
+	// with a writer that holds the thread.
 	const lock = `
 		select t.id
 		from im_thread.thread t
 		join im_thread.conversation c on c.thread_id = t.id
 		where c.id = @ID and c.domain_id = @DomainID
-		for update of t`
+		for no key update of t`
 
 	var threadID uuid.UUID
 	if err := s.db.QueryRow(ctx, lock, args).Scan(&threadID); err != nil {
