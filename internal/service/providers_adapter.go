@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	stderrs "errors"
@@ -649,12 +650,20 @@ func metadataToStringMap(m map[string]any) map[string]string {
 	return out
 }
 
+// senderName is the name a channel shows for the message sender. Channel
+// recipients are external, so an operator is shown by chat name, falling back to
+// the real name when the operator has none; other senders keep their ChatName.
 func senderName(message *model.Message) string {
 	if message == nil || message.From.Identity == nil {
 		return ""
 	}
 
-	return message.From.Identity.ChatName
+	id := message.From.Identity
+	if id.Issuer != shared.IssuerWebitel {
+		return id.ChatName
+	}
+
+	return cmp.Or(id.ChatName, id.Name)
 }
 
 func extratcFiles[T AttachmentProcessor](files []T) []*provider.ProviderFile {

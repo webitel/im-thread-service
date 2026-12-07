@@ -2006,7 +2006,7 @@ func (t *ThreadManagementService) initializeDirectThreadDialogs(ctx context.Cont
 		ThreadRole:  initiatorRole,
 		Permissions: *initiatorPermissions,
 		Via:         gateVia,
-		Settings:    model.BaseThreadSetting{Title: to.Identity.Name},
+		Settings:    model.BaseThreadSetting{Title: to.Identity.DisplayNameFor(from.Identity)},
 	})
 	if err != nil {
 		return nil, err
@@ -2026,7 +2026,7 @@ func (t *ThreadManagementService) initializeDirectThreadDialogs(ctx context.Cont
 		Permissions: *targetPermissions,
 		IsBot:       toIsBot,
 		AutoLeave:   false,
-		Settings:    model.BaseThreadSetting{Title: from.Identity.Name},
+		Settings:    model.BaseThreadSetting{Title: from.Identity.DisplayNameFor(to.Identity)},
 	})
 	if err != nil {
 		return nil, err
@@ -2087,7 +2087,7 @@ func (t *ThreadManagementService) buildDirectThreadCreatedEvents(thread *model.T
 			WithCreatedAt(thread.CreatedAt).
 			WithID(thread.ID).
 			WithMembers(members).
-			WithSubject(to.Identity.Name).
+			WithSubject(to.Identity.DisplayNameFor(from.Identity)).
 			WithKind(thread.Kind.String()).
 			WithRecipient(&event.Recipient{
 				ID:   from.ID,
@@ -2099,7 +2099,7 @@ func (t *ThreadManagementService) buildDirectThreadCreatedEvents(thread *model.T
 			WithCreatedAt(thread.CreatedAt).
 			WithID(thread.ID).
 			WithMembers(members).
-			WithSubject(from.Identity.Name).
+			WithSubject(from.Identity.DisplayNameFor(to.Identity)).
 			WithKind(thread.Kind.String()).
 			WithRecipient(&event.Recipient{
 				ID:   to.ID,
