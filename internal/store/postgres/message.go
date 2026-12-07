@@ -111,28 +111,29 @@ func (m *messageStore) SaveMessage(ctx context.Context, msg *model.Message) (*mo
 			update im_thread.thread set last_seq = last_seq + 1 where id = @ThreadID returning last_seq
 		)
 		insert into im_message.messages (
-			domain_id, thread_id, sender_id, member_id, type, body, metadata, origin_sender, reply_to, seq,
+			domain_id, thread_id, sender_id, member_id, type, body, metadata, origin_sender, reply_to, seq, conversation_id,
 			` + forwardOriginColumns + `
 		)
 		select
-			@DomainID, @ThreadID, @SenderID, @MemberID, @Type, @Body, @Metadata, @OriginSender, @ReplyTo, s.last_seq,
+			@DomainID, @ThreadID, @SenderID, @MemberID, @Type, @Body, @Metadata, @OriginSender, @ReplyTo, s.last_seq, @ConversationID,
 			@ForwardOriginKind, @ForwardOriginSenderID, @ForwardOriginSenderName, @ForwardOriginSenderIss, @ForwardOriginSenderSub, @ForwardOriginSentAt, @ForwardFromMessageID
 		from s
 		returning
-			id, domain_id, thread_id, member_id, type, body, metadata, created_at, updated_at, seq,
+			id, domain_id, thread_id, member_id, type, body, metadata, created_at, updated_at, seq, conversation_id,
 			jsonb_build_object('id', sender_id) as "from"
 	`
 
 	args := addForwardOriginArgs(pgx.NamedArgs{
-		"DomainID":     msg.DomainID,
-		"ThreadID":     msg.ThreadID,
-		"SenderID":     msg.GetSender(),
-		"MemberID":     msg.Member.ID,
-		"Type":         msg.Type,
-		"Body":         msg.Body,
-		"Metadata":     msg.Metadata,
-		"OriginSender": msg.GetOriginSender(),
-		"ReplyTo":      replyToArg(msg),
+		"DomainID":       msg.DomainID,
+		"ThreadID":       msg.ThreadID,
+		"SenderID":       msg.GetSender(),
+		"MemberID":       msg.Member.ID,
+		"Type":           msg.Type,
+		"Body":           msg.Body,
+		"Metadata":       msg.Metadata,
+		"OriginSender":   msg.GetOriginSender(),
+		"ReplyTo":        replyToArg(msg),
+		"ConversationID": msg.ConversationID,
 	}, msg)
 
 	rows, err := m.db.Query(ctx, query, args)
@@ -260,7 +261,7 @@ func (m *messageStore) EditMessage(ctx context.Context, msg *model.Message) (*mo
 			where m.id = t.id
 			returning
 				m.id, m.domain_id, m.thread_id, m.member_id, m.type, m.body, m.metadata,
-				m.created_at, m.updated_at, m.edited, m.seq
+				m.created_at, m.updated_at, m.edited, m.seq, m.conversation_id
 		),
 		revision as (
 			insert into im_message.message_revisions
@@ -274,7 +275,7 @@ func (m *messageStore) EditMessage(ctx context.Context, msg *model.Message) (*mo
 		-- seq is nullable in the schema; a missing one must not fail the edit.
 		select
 			u.id, u.domain_id, u.thread_id, u.member_id, u.type, u.body, u.metadata,
-			u.created_at, u.updated_at, u.edited, coalesce(u.seq, 0) as seq,
+			u.created_at, u.updated_at, u.edited, coalesce(u.seq, 0) as seq, u.conversation_id,
 			t.rev_count + 2 as version
 		from updated u
 		join target t on t.id = u.id
@@ -324,7 +325,7 @@ func (m *messageStore) DeleteMessages(ctx context.Context, ids []uuid.UUID, dele
 		with target as (
 			select
 				m.id, m.domain_id, m.thread_id, m.member_id, m.sender_id, m.type,
-				m.created_at, m.updated_at, m.deleted_at,
+				m.created_at, m.updated_at, m.deleted_at, m.conversation_id,
 				(m.deleted_at is null) as was_live,
 				coalesce(m.sender_id = @DeleterID or m.origin_sender = @DeleterID, false) as is_author,
 				(d.id is not null) as is_member,
@@ -356,17 +357,17 @@ func (m *messageStore) DeleteMessages(ctx context.Context, ids []uuid.UUID, dele
 			  and not t.chat_closed and t.can_delete
 			returning
 				m.id, m.domain_id, m.thread_id, m.member_id, m.sender_id, m.type,
-				m.created_at, m.updated_at, m.deleted_at
+				m.created_at, m.updated_at, m.deleted_at, m.conversation_id
 		)
 		select
 			u.id, u.domain_id, u.thread_id, u.member_id, u.sender_id, u.type,
-			u.created_at, u.updated_at, u.deleted_at,
+			u.created_at, u.updated_at, u.deleted_at, u.conversation_id,
 			@Deleted::smallint as reason
 		from updated u
 		union all
 		select
 			t.id, t.domain_id, t.thread_id, t.member_id, t.sender_id, t.type,
-			t.created_at, t.updated_at, t.deleted_at,
+			t.created_at, t.updated_at, t.deleted_at, t.conversation_id,
 			case
 				when not t.is_member then @NotFound::smallint
 				when not t.is_author then @NotAuthor::smallint
@@ -443,7 +444,7 @@ func (m *messageStore) ReplaceFailedMessage(ctx context.Context, originalID, rep
 			where m.id = t.id
 			returning
 				m.id, m.domain_id, m.thread_id, m.member_id, m.sender_id, m.type,
-				m.created_at, m.updated_at, m.deleted_at
+				m.created_at, m.updated_at, m.deleted_at, m.conversation_id
 		),
 		retried as (
 			insert into im_message.message_retries (message_id, retried_by, domain_id)
@@ -452,7 +453,7 @@ func (m *messageStore) ReplaceFailedMessage(ctx context.Context, originalID, rep
 		)
 		select
 			u.id, u.domain_id, u.thread_id, u.member_id, u.sender_id, u.type,
-			u.created_at, u.updated_at, u.deleted_at
+			u.created_at, u.updated_at, u.deleted_at, u.conversation_id
 		from updated u
 	`
 
@@ -486,6 +487,7 @@ func (m *messageStore) GetRetryTarget(ctx context.Context, id uuid.UUID, domainI
 		select
 			m.id,
 			m.thread_id,
+			m.conversation_id,
 			coalesce(m.origin_sender, m.sender_id) as author_id,
 			(m.deleted_at is not null) as deleted,
 			(m.type = any(@RetryableTypes::smallint[])
@@ -711,9 +713,9 @@ func prepareSaveMessageLocationQuery(msg *model.Message) (string, pgx.NamedArgs)
 		),
 		msg_ins as (
 			insert into im_message.messages
-			(thread_id, domain_id, sender_id, member_id, type, body, metadata, reply_to, seq,
+			(thread_id, domain_id, sender_id, member_id, type, body, metadata, reply_to, seq, conversation_id,
 			 ` + forwardOriginColumns + `)
-			select @ThreadID, @DomainID, @SenderID, @MemberID, @Type, @Body, @Metadata, @ReplyTo, s.last_seq,
+			select @ThreadID, @DomainID, @SenderID, @MemberID, @Type, @Body, @Metadata, @ReplyTo, s.last_seq, @ConversationID,
 			 @ForwardOriginKind, @ForwardOriginSenderID, @ForwardOriginSenderName, @ForwardOriginSenderIss, @ForwardOriginSenderSub, @ForwardOriginSentAt, @ForwardFromMessageID
 			from s
 			returning *
@@ -735,6 +737,7 @@ func prepareSaveMessageLocationQuery(msg *model.Message) (string, pgx.NamedArgs)
 			m.created_at,
 			m.updated_at,
 			m.seq,
+			m.conversation_id,
 			l.location as location
 		from msg_ins m
 		left join lateral (
@@ -743,18 +746,19 @@ func prepareSaveMessageLocationQuery(msg *model.Message) (string, pgx.NamedArgs)
 	`
 
 	args := addForwardOriginArgs(pgx.NamedArgs{
-		"ThreadID":  msg.ThreadID,
-		"DomainID":  msg.DomainID,
-		"SenderID":  msg.From.ID,
-		"MemberID":  msg.Member.ID,
-		"Type":      msg.Type,
-		"Body":      msg.Body,
-		"Metadata":  msg.Metadata,
-		"ReplyTo":   replyToArg(msg),
-		"Address":   msg.Location.Address,
-		"Latitude":  msg.Location.Latitude,
-		"Longitude": msg.Location.Longitude,
-		"Name":      msg.Location.Name,
+		"ThreadID":       msg.ThreadID,
+		"DomainID":       msg.DomainID,
+		"SenderID":       msg.From.ID,
+		"MemberID":       msg.Member.ID,
+		"Type":           msg.Type,
+		"Body":           msg.Body,
+		"Metadata":       msg.Metadata,
+		"ReplyTo":        replyToArg(msg),
+		"ConversationID": msg.ConversationID,
+		"Address":        msg.Location.Address,
+		"Latitude":       msg.Location.Latitude,
+		"Longitude":      msg.Location.Longitude,
+		"Name":           msg.Location.Name,
 	}, msg)
 
 	return queryobject.CompactSQL(query), args
@@ -791,9 +795,9 @@ func prepareSaveMessageContactQuery(msg *model.Message) (string, pgx.NamedArgs) 
 		),
 		msg_ins as (
 			insert into im_message.messages
-			(thread_id, domain_id, sender_id, member_id, type, body, metadata, reply_to, seq,
+			(thread_id, domain_id, sender_id, member_id, type, body, metadata, reply_to, seq, conversation_id,
 			 ` + forwardOriginColumns + `)
-			select @ThreadID, @DomainID, @SenderID, @MemberID, @Type, @Body, @Metadata, @ReplyTo, s.last_seq,
+			select @ThreadID, @DomainID, @SenderID, @MemberID, @Type, @Body, @Metadata, @ReplyTo, s.last_seq, @ConversationID,
 			 @ForwardOriginKind, @ForwardOriginSenderID, @ForwardOriginSenderName, @ForwardOriginSenderIss, @ForwardOriginSenderSub, @ForwardOriginSentAt, @ForwardFromMessageID
 			from s
 			returning *
@@ -816,6 +820,7 @@ func prepareSaveMessageContactQuery(msg *model.Message) (string, pgx.NamedArgs) 
 			m.created_at as created_at,
 			m.updated_at as updated_at,
 			m.seq as seq,
+			m.conversation_id as conversation_id,
 			c.contact as contact
 		from msg_ins m
 		left join lateral (
@@ -823,17 +828,18 @@ func prepareSaveMessageContactQuery(msg *model.Message) (string, pgx.NamedArgs) 
 		) c on true;
 	`
 	args := addForwardOriginArgs(pgx.NamedArgs{
-		"ThreadID": msg.ThreadID,
-		"DomainID": msg.DomainID,
-		"SenderID": msg.From.ID,
-		"MemberID": msg.Member.ID,
-		"Type":     msg.Type,
-		"Body":     msg.Body,
-		"Metadata": msg.Metadata,
-		"ReplyTo":  replyToArg(msg),
-		"Phone":    msg.Contact.PhoneNumber,
-		"Name":     msg.Contact.Name,
-		"Email":    msg.Contact.Email,
+		"ThreadID":       msg.ThreadID,
+		"DomainID":       msg.DomainID,
+		"SenderID":       msg.From.ID,
+		"MemberID":       msg.Member.ID,
+		"Type":           msg.Type,
+		"Body":           msg.Body,
+		"Metadata":       msg.Metadata,
+		"ReplyTo":        replyToArg(msg),
+		"ConversationID": msg.ConversationID,
+		"Phone":          msg.Contact.PhoneNumber,
+		"Name":           msg.Contact.Name,
+		"Email":          msg.Contact.Email,
 	}, msg)
 
 	return queryobject.CompactSQL(query), args
@@ -879,8 +885,8 @@ func prepareSaveSystemMessageQuery(msg *model.Message) (string, pgx.NamedArgs) {
 		),
 		msg_ins as (
 			insert into im_message.messages
-			(thread_id, domain_id, sender_id, member_id, type, body, metadata, seq)
-			select @ThreadID, @DomainID, @SenderID, @MemberID, @Type, @Body, @Metadata, s.last_seq
+			(thread_id, domain_id, sender_id, member_id, type, body, metadata, seq, conversation_id)
+			select @ThreadID, @DomainID, @SenderID, @MemberID, @Type, @Body, @Metadata, s.last_seq, @ConversationID
 			from s
 			returning *
 		),
@@ -901,6 +907,7 @@ func prepareSaveSystemMessageQuery(msg *model.Message) (string, pgx.NamedArgs) {
 			m.created_at,
 			m.updated_at,
 			m.seq,
+			m.conversation_id,
 			sys.system as system
 		from msg_ins m
 		left join lateral (
@@ -918,6 +925,7 @@ func prepareSaveSystemMessageQuery(msg *model.Message) (string, pgx.NamedArgs) {
 		"Metadata":       msg.Metadata,
 		"SystemType":     msg.System.Type,
 		"SystemMetadata": msg.System.Metadata,
+		"ConversationID": msg.ConversationID,
 	}
 
 	return queryobject.CompactSQL(query), args
@@ -950,8 +958,8 @@ func prepareSaveInteractiveMessageQuery(msg *model.Message) (string, pgx.NamedAr
 		),
 		msg_ins as (
 			insert into im_message.messages
-			(thread_id, domain_id, sender_id, member_id, type, body, metadata, interactive, seq)
-			select @ThreadID, @DomainID, @SenderID, @MemberID, @Type, @Body, @Metadata, @Interactive, s.last_seq
+			(thread_id, domain_id, sender_id, member_id, type, body, metadata, interactive, seq, conversation_id)
+			select @ThreadID, @DomainID, @SenderID, @MemberID, @Type, @Body, @Metadata, @Interactive, s.last_seq, @ConversationID
 			from s
 			returning *
 		),
@@ -1006,6 +1014,7 @@ func prepareSaveInteractiveMessageQuery(msg *model.Message) (string, pgx.NamedAr
 			m.created_at as created_at,
 			m.updated_at as updated_at,
 			m.seq as seq,
+			m.conversation_id as conversation_id,
 			doc_ins.documents as documents,
 			img_ins.images as images
 		from msg_ins m
@@ -1061,6 +1070,7 @@ func prepareSaveInteractiveMessageQuery(msg *model.Message) (string, pgx.NamedAr
 		"Body":               msg.Body,
 		"Metadata":           msg.Metadata,
 		"Interactive":        msg.Interactive,
+		"ConversationID":     msg.ConversationID,
 		"DocumentsFileIDs":   documentsFileIDs,
 		"DocumentsMimes":     documentsMimes,
 		"DocumentsFileNames": documentsNames,

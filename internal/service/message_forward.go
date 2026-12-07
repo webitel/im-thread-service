@@ -164,14 +164,16 @@ func (s *MessageService) saveForwardedMessage(
 	uow store.UnitOfWork,
 	msg *model.Message,
 ) (*model.Message, error) {
+	save := uow.Messages().SaveMessage
+
 	switch {
 	case msg.Type == model.MessageTypeLocation && msg.Location != nil:
-		return uow.Messages().SaveMessageLocation(ctx, msg)
+		save = uow.Messages().SaveMessageLocation
 	case msg.Type == model.MessageTypeContact && msg.Contact != nil:
-		return uow.Messages().SaveMessageContact(ctx, msg)
-	default:
-		return uow.Messages().SaveMessage(ctx, msg)
+		save = uow.Messages().SaveMessageContact
 	}
+
+	return saveInConversation(ctx, uow, msg, save, nil)
 }
 
 // forwardedType maps a source message onto the type its copy should carry.
