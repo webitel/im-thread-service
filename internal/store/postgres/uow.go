@@ -34,7 +34,6 @@ type unitOfWork struct {
 	threadPreviewStore              store.ThreadPreviewStore
 	referenceStore                  store.ReferenceStore
 	contactCandidateStore           store.ContactCandidateStore
-	conversationStore               store.ConversationStore
 }
 
 // NewPgxUnitOfWork returns a new unit of work, given a pgx pool.
@@ -248,12 +247,4 @@ func (u *unitOfWork) ContactCandidates() store.ContactCandidateStore {
 	}
 
 	return u.contactCandidateStore
-}
-
-func (u *unitOfWork) Conversations() store.ConversationStore {
-	if u.conversationStore == nil {
-		u.conversationStore = NewConversationStore(u.querier)
-	}
-
-	return u.conversationStore
 }

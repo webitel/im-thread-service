@@ -21,5 +21,4 @@ type UnitOfWork interface {
 	ThreadPreviews() ThreadPreviewStore
 	References() ReferenceStore
 	ContactCandidates() ContactCandidateStore
-	Conversations() ConversationStore
 }

@@ -78,9 +78,6 @@ type Thread struct {
 	BotControllerID *uuid.UUID `json:"bot_controller_id,omitempty" db:"bot_controller_id"`
 	OwnerBotID      *uuid.UUID `json:"owner_bot_id,omitempty" db:"owner_bot_id"`
 
-	// ConversationID is the thread's open conversation; nil when none is open.
-	ConversationID *uuid.UUID `json:"conversation_id,omitempty" db:"conversation_id"`
-
 	// CRMContactID is the Webitel CRM contact an operator selected for the thread.
 	CRMContactID string `json:"crm_contact_id,omitempty" db:"crm_contact_id"`
 	// Source is the provider gate of the thread. Nil when no member has a gate; Name/Type are empty
