@@ -31,6 +31,7 @@ type (
 		Variables       *model.ThreadVariables `json:"variables,omitempty" db:"variables"`
 		BotControllerID *uuid.UUID             `json:"bot_controller_id,omitempty" db:"bot_controller_id"`
 		OwnerBotID      *uuid.UUID             `json:"owner_bot_id,omitempty" db:"owner_bot_id"`
+		ConversationID  *uuid.UUID             `json:"conversation_id,omitempty" db:"conversation_id"`
 		CRMContactID    *string                `json:"crm_contact_id,omitempty" db:"crm_contact_id"`
 		Source          *model.ThreadSource    `json:"source,omitempty" db:"source"`
 		Queue           *model.ThreadQueue     `json:"queue,omitempty" db:"queue"`
@@ -274,6 +275,7 @@ func mapThreadRecordToModel(record *threadRecord) (*model.Thread, error) {
 		Variables:       record.Variables,
 		BotControllerID: record.BotControllerID,
 		OwnerBotID:      record.OwnerBotID,
+		ConversationID:  record.ConversationID,
 		Source:          record.Source,
 		Queue:           record.Queue,
 		SortKey:         record.SortKey,

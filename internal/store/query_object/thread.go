@@ -70,7 +70,7 @@ func (q *threadQueryObject) DefaultFields() []string {
 	fields := []string{
 		"id", "domain_id", "created_at", "updated_at",
 		"kind", "owner", "subject", "description", "members", "bot_controller_id", "owner_bot_id",
-		"crm_contact_id",
+		"conversation_id", "crm_contact_id",
 	}
 
 	// source is part of every thread (the gateway resolves the thread channel from it);
@@ -241,6 +241,13 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: 0,
 			sortable:     false,
 			filterExpr:   "t.owner_bot_id",
+		},
+		"conversation_id": {
+			sqlExpr:      "t.conversation_id",
+			aliasedExpr:  "t.conversation_id as conversation_id",
+			requiresJoin: 0,
+			sortable:     false,
+			filterExpr:   "t.conversation_id",
 		},
 		// The gate id comes from thread_dialog.via, so source is returned even before the gate
 		// has a source_ref row; name/type are empty until then.
