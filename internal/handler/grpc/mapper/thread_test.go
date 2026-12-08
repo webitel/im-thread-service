@@ -366,3 +366,49 @@ func TestConvertSearchLeft_IDs(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertSearch_Cursor(t *testing.T) {
+	t.Parallel()
+
+	selfID := uuid.NewString()
+	id := uuid.New()
+	value := "01a0ecbf-6905-71a6-bbaa-b9ef96baefa2"
+
+	t.Run("maps the cursor", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := (&ThreadInConverter{}).ConvertSearch(&impb.ThreadSearchRequest{
+			SelfId: selfID,
+			Cursor: &impb.ThreadSearchCursorRequest{Id: id.String(), Value: &value},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &model.Cursor{ID: id, Value: &value}, out.Cursor)
+	})
+
+	t.Run("no cursor", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := (&ThreadInConverter{}).ConvertSearch(&impb.ThreadSearchRequest{SelfId: selfID})
+		require.NoError(t, err)
+		require.Nil(t, out.Cursor)
+	})
+
+	t.Run("bad id", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := (&ThreadInConverter{}).ConvertSearch(&impb.ThreadSearchRequest{SelfId: selfID, Cursor: &impb.ThreadSearchCursorRequest{Id: "nope"}})
+		require.Error(t, err)
+		require.Equal(t, codes.InvalidArgument, errors.Code(err))
+	})
+}
+
+func TestConvertThreadSearchCursor_RoundTrip(t *testing.T) {
+	t.Parallel()
+
+	require.Nil(t, ThreadSearchCursorToProto(nil))
+
+	in := &model.Cursor{ID: uuid.New()}
+	out := ThreadSearchCursorToProto(in)
+	require.Equal(t, in.ID.String(), out.GetId())
+	require.Nil(t, out.Value)
+}

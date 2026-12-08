@@ -13,7 +13,6 @@ import (
 
 	"github.com/webitel/im-thread-service/internal/domain/model"
 	"github.com/webitel/im-thread-service/internal/service/dto"
-	queryobject "github.com/webitel/im-thread-service/internal/store/query_object"
 )
 
 func TestSearch_SystemCall_Scope(t *testing.T) {
@@ -96,15 +95,7 @@ func TestSearch_Cursor(t *testing.T) {
 
 	selfID := uuid.New()
 	key := "k"
-
-	encode := func(t *testing.T, c queryobject.ThreadCursor) string {
-		t.Helper()
-
-		raw, err := queryobject.EncodeThreadCursor(c)
-		require.NoError(t, err)
-
-		return raw
-	}
+	createdAt := "2026-12-06 10:00:00.123456+01"
 
 	threads := func(n int) []*model.Thread {
 		out := make([]*model.Thread, n)
@@ -126,9 +117,7 @@ func TestSearch_Cursor(t *testing.T) {
 		require.True(t, page.HasNext)
 		require.Len(t, page.Items, 2)
 
-		cur, err := queryobject.DecodeThreadCursor(page.NextCursor)
-		require.NoError(t, err)
-		require.Equal(t, queryobject.ThreadCursor{Sort: queryobject.DefaultThreadSort, Key: &key, ID: rows[1].ID}, *cur)
+		require.Equal(t, &model.Cursor{ID: rows[1].ID, Value: &key}, page.NextCursor)
 	})
 
 	t.Run("last page has no cursor", func(t *testing.T) {
@@ -139,7 +128,7 @@ func TestSearch_Cursor(t *testing.T) {
 		page, err := svc.Search(context.Background(), &dto.ThreadSearchRequest{DomainIDs: []int{1}, SelfID: selfID, Size: 2})
 		require.NoError(t, err)
 		require.False(t, page.HasNext)
-		require.Empty(t, page.NextCursor)
+		require.Nil(t, page.NextCursor)
 	})
 
 	t.Run("cursor replaces the page offset", func(t *testing.T) {
@@ -150,7 +139,7 @@ func TestSearch_Cursor(t *testing.T) {
 
 		_, err := svc.Search(context.Background(), &dto.ThreadSearchRequest{
 			DomainIDs: []int{1}, SelfID: selfID, Size: 2, Page: 3,
-			Cursor: encode(t, queryobject.ThreadCursor{Sort: "+created_at", Key: &key, ID: uuid.New()}),
+			Cursor: &model.Cursor{ID: uuid.New(), Value: &createdAt},
 			Sort:   "+created_at",
 		})
 		require.NoError(t, err)
@@ -176,11 +165,14 @@ func TestSearch_Cursor(t *testing.T) {
 	})
 
 	for name, in := range map[string]*dto.ThreadSearchRequest{
-		"cursor for another sort": {
+		"cursor value from another sort": {
 			DomainIDs: []int{1}, SelfID: selfID, Sort: "-created_at",
-			Cursor: encode(t, queryobject.ThreadCursor{Sort: "+created_at", Key: &key, ID: uuid.New()}),
+			Cursor: &model.Cursor{ID: uuid.New(), Value: &key},
 		},
-		"malformed cursor": {DomainIDs: []int{1}, SelfID: selfID, Cursor: "%%%"},
+		"subject value for default sort": {
+			DomainIDs: []int{1}, SelfID: selfID,
+			Cursor: &model.Cursor{ID: uuid.New(), Value: &key},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

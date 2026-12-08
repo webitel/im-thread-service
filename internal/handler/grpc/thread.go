@@ -127,7 +127,7 @@ func (ts *ThreadManagementServer) Search(ctx context.Context, req *impb.ThreadSe
 		return nil, err
 	}
 
-	res := impb.SearchThreadResponse{Next: page.HasNext, NextCursor: page.NextCursor, UpdatesCursor: cursor}
+	res := impb.SearchThreadResponse{Next: page.HasNext, NextCursor: mapper.ThreadSearchCursorToProto(page.NextCursor), UpdatesCursor: cursor}
 
 	for _, threadModel := range page.Items {
 		res.Items = append(res.Items, ts.outMapper.ConvertToThread(threadModel))

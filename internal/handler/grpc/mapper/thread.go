@@ -58,12 +58,17 @@ func (s *ThreadInConverter) ConvertSearch(in *impb.ThreadSearchRequest) (*dto.Th
 		return nil, errors.InvalidArgument("invalid self_id format", errors.WithCause(err))
 	}
 
+	cursor, err := threadSearchCursorFromProto(in.GetCursor())
+	if err != nil {
+		return nil, err
+	}
+
 	return &dto.ThreadSearchRequest{
 		Fields:       in.GetFields(),
 		Q:            in.GetQ(),
 		Sort:         in.GetSort(),
 		Page:         int(in.GetPage()),
-		Cursor:       in.GetCursor(),
+		Cursor:       cursor,
 		Size:         int(in.GetSize()),
 		IDs:          ids,
 		DomainIDs:    domains,
@@ -77,6 +82,29 @@ func (s *ThreadInConverter) ConvertSearch(in *impb.ThreadSearchRequest) (*dto.Th
 		Unread:       in.GetUnread(),
 		SystemCall:   in.GetSystemCall(),
 	}, nil
+}
+
+// threadSearchCursorFromProto maps the proto search cursor to its model form; nil means the first page.
+func threadSearchCursorFromProto(in *impb.ThreadSearchCursorRequest) (*model.Cursor, error) {
+	if in == nil {
+		return nil, nil //nolint:nilnil // no cursor means the first page
+	}
+
+	id, err := uuid.Parse(in.GetId())
+	if err != nil {
+		return nil, errors.InvalidArgument("invalid cursor id", errors.WithCause(err), errors.WithID("grpc.mapper.thread.search_cursor"))
+	}
+
+	return &model.Cursor{ID: id, Value: in.Value}, nil
+}
+
+// ThreadSearchCursorToProto maps the model search cursor to its proto form; nil stays nil.
+func ThreadSearchCursorToProto(in *model.Cursor) *impb.ThreadSearchCursorResponse {
+	if in == nil {
+		return nil
+	}
+
+	return &impb.ThreadSearchCursorResponse{Id: in.ID.String(), Value: in.Value}
 }
 
 // convertParticipants maps proto (iss, sub) identities to their DTO form.

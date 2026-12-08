@@ -55,7 +55,7 @@ type (
 		Size         int
 		Sort         string
 		Page         int
-		Cursor       string
+		Cursor       *model.Cursor
 	}
 
 	ContactIdentity struct {
