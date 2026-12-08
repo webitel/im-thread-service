@@ -63,6 +63,7 @@ func (s *ThreadInConverter) ConvertSearch(in *impb.ThreadSearchRequest) (*dto.Th
 		Q:            in.GetQ(),
 		Sort:         in.GetSort(),
 		Page:         int(in.GetPage()),
+		Cursor:       in.GetCursor(),
 		Size:         int(in.GetSize()),
 		IDs:          ids,
 		DomainIDs:    domains,

@@ -20,7 +20,7 @@ var _ impb.ThreadManagementServer = (*ThreadManagementServer)(nil)
 
 type ThreadManagementService interface {
 	Get(ctx context.Context, req *dto.ThreadGetRequest) (*model.Thread, error)
-	Search(ctx context.Context, searchRequest *dto.ThreadSearchRequest) ([]*model.Thread, error)
+	Search(ctx context.Context, searchRequest *dto.ThreadSearchRequest) (model.Page[*model.Thread], error)
 	SearchLeft(ctx context.Context, req *dto.SearchLeftRequest) ([]*model.Thread, error)
 	GetUnreadSummary(ctx context.Context, req *dto.UnreadSummaryRequest) (model.UnreadSummary, error)
 	GetCounters(ctx context.Context, req *dto.ThreadCountersRequest) (model.ThreadCounters, error)
@@ -122,16 +122,14 @@ func (ts *ThreadManagementServer) Search(ctx context.Context, req *impb.ThreadSe
 		return nil, err
 	}
 
-	threads, err := ts.threadManager.Search(ctx, search)
+	page, err := ts.threadManager.Search(ctx, search)
 	if err != nil {
 		return nil, err
 	}
 
-	next, threads := utils.ProcessPagination(int(req.GetSize()), threads)
+	res := impb.SearchThreadResponse{Next: page.HasNext, NextCursor: page.NextCursor, UpdatesCursor: cursor}
 
-	res := impb.SearchThreadResponse{Next: next, UpdatesCursor: cursor}
-
-	for _, threadModel := range threads {
+	for _, threadModel := range page.Items {
 		res.Items = append(res.Items, ts.outMapper.ConvertToThread(threadModel))
 	}
 

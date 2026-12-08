@@ -16,6 +16,7 @@ import (
 	"github.com/webitel/im-thread-service/internal/service/dto"
 	"github.com/webitel/im-thread-service/internal/store"
 	queryobject "github.com/webitel/im-thread-service/internal/store/query_object"
+	"github.com/webitel/im-thread-service/internal/utils"
 )
 
 var (
@@ -139,17 +140,24 @@ func (t *ThreadManagementService) Get(ctx context.Context, req *dto.ThreadGetReq
 	return thread, nil
 }
 
-func (t *ThreadManagementService) Search(ctx context.Context, searchRequest *dto.ThreadSearchRequest) ([]*model.Thread, error) {
+func (t *ThreadManagementService) Search(ctx context.Context, searchRequest *dto.ThreadSearchRequest) (model.Page[*model.Thread], error) {
+	var page model.Page[*model.Thread]
+
 	if searchRequest == nil {
-		return nil, errors.New("search request cannot be nil")
+		return page, errors.New("search request cannot be nil")
 	}
 
 	if searchRequest.SelfID == uuid.Nil {
-		return nil, errors.InvalidArgument("self_id is required", errors.WithID("service.thread_manager.search"))
+		return page, errors.InvalidArgument("self_id is required", errors.WithID("service.thread_manager.search"))
 	}
 
 	if searchRequest.SystemCall && len(searchRequest.DomainIDs) == 0 {
-		return nil, errors.InvalidArgument("domain is required", errors.WithID("service.thread_manager.search"))
+		return page, errors.InvalidArgument("domain is required", errors.WithID("service.thread_manager.search"))
+	}
+
+	cursor, err := queryobject.DecodeThreadCursor(searchRequest.Cursor)
+	if err != nil {
+		return page, err
 	}
 
 	query := queryobject.NewThreadQueryObject().
@@ -161,12 +169,19 @@ func (t *ThreadManagementService) Search(ctx context.Context, searchRequest *dto
 		WithOwnerFilter(searchRequest.Owners...).
 		WithSearchFilter(searchRequest.Q).
 		WithLimit(searchRequest.Size).
-		WithSort(searchRequest.Sort).
+		WithKeyset(searchRequest.Sort, cursor).
 		WithoutDeletedAtFilter().
-		WithOffset(searchRequest.Page).
 		WithTagsFilter(searchRequest.SelfID, searchRequest.Tags...).
 		WithExcludeTagsFilter(searchRequest.SelfID, searchRequest.ExcludeTags...).
 		WithUnreadFilter(searchRequest.SelfID, searchRequest.Unread)
+
+	if cursor != nil && cursor.Sort != query.KeysetSort() {
+		return page, errors.InvalidArgument("cursor was issued for another sort", errors.WithID("service.thread_manager.search.cursor_sort"), errors.WithValue("sort", query.KeysetSort()))
+	}
+
+	if cursor == nil {
+		query = query.WithOffset(searchRequest.Page)
+	}
 
 	if searchRequest.SystemCall {
 		query = query.WithAnyDialogScope().
@@ -189,14 +204,23 @@ func (t *ThreadManagementService) Search(ctx context.Context, searchRequest *dto
 	if err != nil {
 		t.log().Error("searching threads", "operation", "service.thread_manager.search", "err", err)
 
-		return nil, err
+		return page, err
 	}
 
-	t.enrichUnread(ctx, searchRequest.SelfID, firstDomainID(searchRequest.DomainIDs), threads)
-	t.enrichTags(ctx, searchRequest.SelfID, threads)
-	t.enrichReadStates(ctx, searchRequest.SelfID, firstDomainID(searchRequest.DomainIDs), threads)
+	page.HasNext, page.Items = utils.ProcessPagination(searchRequest.Size, threads)
 
-	return threads, nil
+	if page.HasNext && len(page.Items) > 0 {
+		page.NextCursor, err = query.NextCursor(page.Items[len(page.Items)-1])
+		if err != nil {
+			return page, errors.Internal("building next page cursor", errors.WithCause(err), errors.WithID("service.thread_manager.search.next_cursor"))
+		}
+	}
+
+	t.enrichUnread(ctx, searchRequest.SelfID, firstDomainID(searchRequest.DomainIDs), page.Items)
+	t.enrichTags(ctx, searchRequest.SelfID, page.Items)
+	t.enrichReadStates(ctx, searchRequest.SelfID, firstDomainID(searchRequest.DomainIDs), page.Items)
+
+	return page, nil
 }
 
 // threadIDsOf collects thread ids, preserving order for enrichment lookups.

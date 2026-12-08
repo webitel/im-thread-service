@@ -54,6 +54,7 @@ type threadQueryObject struct {
 	// queueOwnerID resolves queue from this contact's thread_dialog row without
 	// filtering threads by it (Get with caller_id).
 	queueOwnerID uuid.UUID
+	keyset       *threadKeyset
 }
 
 func NewThreadQueryObject() *threadQueryObject {
@@ -140,6 +141,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: 0,
 			sortable:     true,
 			filterExpr:   "t.id",
+			keyType:      "uuid",
 		},
 		"domain_id": {
 			sqlExpr:      "t.domain_id",
@@ -147,6 +149,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: 0,
 			sortable:     true,
 			filterExpr:   "t.domain_id",
+			keyType:      "bigint",
 		},
 		"created_at": {
 			sqlExpr:      "t.created_at",
@@ -154,6 +157,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: 0,
 			sortable:     true,
 			filterExpr:   "t.created_at",
+			keyType:      "timestamptz",
 		},
 		"updated_at": {
 			sqlExpr:      "t.updated_at",
@@ -161,6 +165,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: 0,
 			sortable:     true,
 			filterExpr:   "t.updated_at",
+			keyType:      "timestamptz",
 		},
 		"kind": {
 			sqlExpr:      "t.kind",
@@ -168,6 +173,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: 0,
 			sortable:     true,
 			filterExpr:   "t.kind",
+			keyType:      "smallint",
 		},
 		"owner": {
 			sqlExpr:      "t.owner",
@@ -175,6 +181,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: 0,
 			sortable:     true,
 			filterExpr:   "t.owner",
+			keyType:      "uuid",
 		},
 		"subject": {
 			sqlExpr:      "t.subject",
@@ -182,6 +189,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: resolveSubjectJoin(),
 			sortable:     true,
 			filterExpr:   "t.subject",
+			keyType:      "text",
 		},
 		"description": {
 			sqlExpr:      "t.description",
@@ -189,6 +197,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: 0,
 			sortable:     true,
 			filterExpr:   "t.description",
+			keyType:      "text",
 		},
 		"members": {
 			sqlExpr:      "m.members_data",
@@ -210,6 +219,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: threadLinkLastMessageLateral,
 			sortable:     true,
 			filterExpr:   "",
+			keyType:      "uuid",
 		},
 		"variables": {
 			sqlExpr:      "v.variables",
@@ -256,6 +266,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			filterExpr:   "",
 			nullsLast:    true,
 			sortOnly:     true,
+			keyType:      "text",
 		},
 		"queue": {
 			sqlExpr:      threadQueueRefAlias + ".queue_id",
@@ -272,6 +283,7 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			filterExpr:   "",
 			nullsLast:    true,
 			sortOnly:     true,
+			keyType:      "text",
 		},
 		"crm_contact_id": {
 			sqlExpr:      "t.crm_contact_id",

@@ -27,6 +27,8 @@ type fieldMetadata struct {
 	nullsLast bool
 	// sortOnly marks a field that is allowed in sort but never selected.
 	sortOnly bool
+	// keyType is the Postgres type a keyset cursor value is cast back to.
+	keyType string
 }
 
 type baseQueryObject[T Entity] struct {
