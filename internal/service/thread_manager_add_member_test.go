@@ -32,7 +32,6 @@ type fakeUnitOfWork struct {
 	threadPreviewStore   store.ThreadPreviewStore
 	referenceStore       store.ReferenceStore
 	candidateStore       store.ContactCandidateStore
-	conversationStore    store.ConversationStore
 }
 
 func (f fakeUnitOfWork) WithinTransaction(ctx context.Context, fn func(context.Context, store.UnitOfWork) error) error {
@@ -172,12 +171,6 @@ func (f fakeUnitOfWork) ContactCandidates() store.ContactCandidateStore {
 	}
 
 	return f.candidateStore
-}
-
-// Conversations has no per-call default: the store keeps state across calls
-// of one test, so tests that use it inject newFakeConversationStore().
-func (f fakeUnitOfWork) Conversations() store.ConversationStore {
-	return f.conversationStore
 }
 
 func (f fakeUnitOfWork) References() store.ReferenceStore {
