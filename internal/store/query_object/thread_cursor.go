@@ -1,9 +1,9 @@
 package queryobject
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
@@ -17,54 +17,18 @@ const DefaultThreadSort = "-last_msg_at"
 
 const threadSortKeyColumn = "sort_key"
 
-type ThreadCursor struct {
-	Sort string    `json:"s"`
-	Key  *string   `json:"k,omitempty"`
-	ID   uuid.UUID `json:"id"`
-}
-
-func EncodeThreadCursor(c ThreadCursor) (string, error) {
-	b, err := json.Marshal(c)
-	if err != nil {
-		return "", fmt.Errorf("encode thread cursor: %w", err)
-	}
-
-	return base64.RawURLEncoding.EncodeToString(b), nil
-}
-
-func DecodeThreadCursor(raw string) (*ThreadCursor, error) {
-	if raw == "" {
-		return nil, nil //nolint:nilnil // no cursor means the first page
-	}
-
-	b, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil {
-		return nil, invalidThreadCursor(err)
-	}
-
-	var c ThreadCursor
-	if err := json.Unmarshal(b, &c); err != nil {
-		return nil, invalidThreadCursor(err)
-	}
-
-	if c.Sort == "" || c.ID == uuid.Nil {
-		return nil, invalidThreadCursor(nil)
-	}
-
-	return &c, nil
-}
-
-func invalidThreadCursor(cause error) error {
-	return errors.InvalidArgument("invalid cursor", errors.WithCause(cause), errors.WithID("queryobject.thread_cursor.decode"))
+var keysetTimestampLayouts = []string{
+	"2006-01-02 15:04:05.999999999-07",
+	"2006-01-02 15:04:05.999999999-07:00",
 }
 
 type threadKeyset struct {
 	sort    string
-	cursor  *ThreadCursor
+	cursor  *model.Cursor
 	applied bool
 }
 
-func (q *threadQueryObject) WithKeyset(sort string, cursor *ThreadCursor) *threadQueryObject {
+func (q *threadQueryObject) WithKeyset(sort string, cursor *model.Cursor) *threadQueryObject {
 	sort = q.normalizeKeysetSort(sort)
 
 	q.keyset = &threadKeyset{sort: sort, cursor: cursor}
@@ -84,12 +48,50 @@ func (q *threadQueryObject) KeysetSort() string {
 	return q.keyset.sort
 }
 
-func (q *threadQueryObject) NextCursor(last *model.Thread) (string, error) {
+func (q *threadQueryObject) NextCursor(last *model.Thread) *model.Cursor {
 	if q.keyset == nil || last == nil {
-		return "", nil
+		return nil
 	}
 
-	return EncodeThreadCursor(ThreadCursor{Sort: q.keyset.sort, Key: last.SortKey, ID: last.ID})
+	return &model.Cursor{ID: last.ID, Value: last.SortKey}
+}
+
+func (q *threadQueryObject) ValidateKeyset() error {
+	if q.keyset == nil || q.keyset.cursor == nil || q.keyset.cursor.Value == nil {
+		return nil
+	}
+
+	meta := q.FieldsMetadata()[q.keyset.sort[1:]]
+	if validKeysetValue(meta.keyType, *q.keyset.cursor.Value) {
+		return nil
+	}
+
+	return errors.InvalidArgument(
+		"cursor value does not match sort",
+		errors.WithID("queryobject.thread_cursor.value"),
+		errors.WithValue("sort", q.keyset.sort),
+	)
+}
+
+func validKeysetValue(keyType, value string) bool {
+	var err error
+
+	switch keyType {
+	case "uuid":
+		_, err = uuid.Parse(value)
+	case "bigint":
+		_, err = strconv.ParseInt(value, 10, 64)
+	case "smallint":
+		_, err = strconv.ParseInt(value, 10, 16)
+	case "timestamptz":
+		for _, layout := range keysetTimestampLayouts {
+			if _, err = time.Parse(layout, value); err == nil {
+				break
+			}
+		}
+	}
+
+	return err == nil
 }
 
 func (q *threadQueryObject) normalizeKeysetSort(sort string) string {
@@ -132,7 +134,7 @@ func (q *threadQueryObject) applyKeyset() {
 	}
 }
 
-func threadKeysetPredicate(meta fieldMetadata, desc bool, cur *ThreadCursor) squirrel.Sqlizer {
+func threadKeysetPredicate(meta fieldMetadata, desc bool, cur *model.Cursor) squirrel.Sqlizer {
 	op := ">"
 	if desc {
 		op = "<"
@@ -150,7 +152,7 @@ func threadKeysetPredicate(meta fieldMetadata, desc bool, cur *ThreadCursor) squ
 		isNull     = squirrel.Expr(expr + " is null")
 	)
 
-	if cur.Key == nil {
+	if cur.Value == nil {
 		if nullsFirst {
 			return squirrel.Or{squirrel.Expr(expr + " is not null"), squirrel.And{isNull, idAfter}}
 		}
@@ -161,8 +163,8 @@ func threadKeysetPredicate(meta fieldMetadata, desc bool, cur *ThreadCursor) squ
 	keyArg := fmt.Sprintf("cast(? as %s)", meta.keyType)
 
 	pred := squirrel.Or{
-		squirrel.Expr(fmt.Sprintf("%s %s %s", expr, op, keyArg), *cur.Key),
-		squirrel.And{squirrel.Expr(fmt.Sprintf("%s = %s", expr, keyArg), *cur.Key), idAfter},
+		squirrel.Expr(fmt.Sprintf("%s %s %s", expr, op, keyArg), *cur.Value),
+		squirrel.And{squirrel.Expr(fmt.Sprintf("%s = %s", expr, keyArg), *cur.Value), idAfter},
 	}
 
 	if !nullsFirst {

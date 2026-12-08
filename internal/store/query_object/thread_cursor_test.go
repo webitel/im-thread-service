@@ -16,68 +16,6 @@ import (
 
 func strPtr(s string) *string { return &s }
 
-func TestThreadCursor_RoundTrip(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		in   ThreadCursor
-	}{
-		{name: "with key", in: ThreadCursor{Sort: "-last_msg_at", Key: strPtr("01a24caf-cf49-7013-aa08-faa4ba50fc67"), ID: uuid.New()}},
-		{name: "null key", in: ThreadCursor{Sort: "+source_name", ID: uuid.New()}},
-		{name: "timestamp key", in: ThreadCursor{Sort: "+created_at", Key: strPtr("2026-12-06 10:00:00.123456+02"), ID: uuid.New()}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			raw, err := EncodeThreadCursor(tt.in)
-			require.NoError(t, err)
-			assert.NotContains(t, raw, "+")
-			assert.NotContains(t, raw, "/")
-			assert.NotContains(t, raw, "=")
-
-			got, err := DecodeThreadCursor(raw)
-			require.NoError(t, err)
-			assert.Equal(t, tt.in, *got)
-		})
-	}
-}
-
-func TestDecodeThreadCursor_Invalid(t *testing.T) {
-	t.Parallel()
-
-	noID, err := EncodeThreadCursor(ThreadCursor{Sort: "-last_msg_at"})
-	require.NoError(t, err)
-
-	noSort, err := EncodeThreadCursor(ThreadCursor{ID: uuid.New()})
-	require.NoError(t, err)
-
-	for name, raw := range map[string]string{
-		"not base64": "%%%",
-		"not json":   "bm90LWpzb24",
-		"no id":      noID,
-		"no sort":    noSort,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			_, err := DecodeThreadCursor(raw)
-			require.Error(t, err)
-			assert.Equal(t, codes.InvalidArgument, errors.Code(err))
-		})
-	}
-}
-
-func TestDecodeThreadCursor_Empty(t *testing.T) {
-	t.Parallel()
-
-	got, err := DecodeThreadCursor("")
-	require.NoError(t, err)
-	assert.Nil(t, got)
-}
-
 func TestThreadQuery_WithKeyset_NormalizesSort(t *testing.T) {
 	t.Parallel()
 
@@ -180,7 +118,7 @@ func TestThreadQuery_WithKeyset_CursorPredicate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			cur := &ThreadCursor{Sort: tt.sort, Key: tt.key, ID: id}
+			cur := &model.Cursor{ID: id, Value: tt.key}
 
 			sql, args, err := NewThreadQueryObject().WithKeyset(tt.sort, cur).ToSQL()
 			require.NoError(t, err)
@@ -193,7 +131,7 @@ func TestThreadQuery_WithKeyset_CursorPredicate(t *testing.T) {
 func TestThreadQuery_WithKeyset_ToSQLIsIdempotent(t *testing.T) {
 	t.Parallel()
 
-	q := NewThreadQueryObject().WithKeyset("", &ThreadCursor{Sort: DefaultThreadSort, Key: strPtr("k"), ID: uuid.New()})
+	q := NewThreadQueryObject().WithKeyset("", &model.Cursor{ID: uuid.New(), Value: strPtr("k")})
 
 	_, first, err := q.ToSQL()
 	require.NoError(t, err)
@@ -209,14 +147,47 @@ func TestThreadQuery_NextCursor(t *testing.T) {
 
 	last := &model.Thread{ID: uuid.New(), SortKey: strPtr("2026-12-06 10:00:00+00")}
 
-	raw, err := NewThreadQueryObject().WithKeyset("+created_at", nil).NextCursor(last)
-	require.NoError(t, err)
+	got := NewThreadQueryObject().WithKeyset("+created_at", nil).NextCursor(last)
+	assert.Equal(t, &model.Cursor{ID: last.ID, Value: last.SortKey}, got)
 
-	got, err := DecodeThreadCursor(raw)
-	require.NoError(t, err)
-	assert.Equal(t, ThreadCursor{Sort: "+created_at", Key: last.SortKey, ID: last.ID}, *got)
+	assert.Nil(t, NewThreadQueryObject().NextCursor(last))
+}
 
-	raw, err = NewThreadQueryObject().NextCursor(last)
-	require.NoError(t, err)
-	assert.Empty(t, raw)
+func TestThreadQuery_ValidateKeyset(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		sort  string
+		value *string
+		ok    bool
+	}{
+		{name: "no value", sort: "+created_at", ok: true},
+		{name: "uuid", sort: "-last_msg_at", value: strPtr("01a0ecbf-6905-71a6-bbaa-b9ef96baefa2"), ok: true},
+		{name: "timestamp hour offset", sort: "+created_at", value: strPtr("2026-12-06 10:00:00.123456+01"), ok: true},
+		{name: "timestamp minute offset", sort: "+created_at", value: strPtr("2026-12-06 10:00:00+05:30"), ok: true},
+		{name: "smallint", sort: "+kind", value: strPtr("1"), ok: true},
+		{name: "bigint", sort: "+domain_id", value: strPtr("42"), ok: true},
+		{name: "text", sort: "+subject", value: strPtr("anything"), ok: true},
+		{name: "text for uuid", sort: "-last_msg_at", value: strPtr("Support")},
+		{name: "uuid for timestamp", sort: "+created_at", value: strPtr("01a0ecbf-6905-71a6-bbaa-b9ef96baefa2")},
+		{name: "text for smallint", sort: "+kind", value: strPtr("direct")},
+		{name: "smallint overflow", sort: "+kind", value: strPtr("70000")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := NewThreadQueryObject().WithKeyset(tt.sort, &model.Cursor{ID: uuid.New(), Value: tt.value}).ValidateKeyset()
+			if tt.ok {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.Error(t, err)
+			assert.Equal(t, codes.InvalidArgument, errors.Code(err))
+		})
+	}
 }

@@ -155,10 +155,7 @@ func (t *ThreadManagementService) Search(ctx context.Context, searchRequest *dto
 		return page, errors.InvalidArgument("domain is required", errors.WithID("service.thread_manager.search"))
 	}
 
-	cursor, err := queryobject.DecodeThreadCursor(searchRequest.Cursor)
-	if err != nil {
-		return page, err
-	}
+	cursor := searchRequest.Cursor
 
 	query := queryobject.NewThreadQueryObject().
 		WithSubject().
@@ -175,8 +172,8 @@ func (t *ThreadManagementService) Search(ctx context.Context, searchRequest *dto
 		WithExcludeTagsFilter(searchRequest.SelfID, searchRequest.ExcludeTags...).
 		WithUnreadFilter(searchRequest.SelfID, searchRequest.Unread)
 
-	if cursor != nil && cursor.Sort != query.KeysetSort() {
-		return page, errors.InvalidArgument("cursor was issued for another sort", errors.WithID("service.thread_manager.search.cursor_sort"), errors.WithValue("sort", query.KeysetSort()))
+	if err := query.ValidateKeyset(); err != nil {
+		return page, err
 	}
 
 	if cursor == nil {
@@ -210,10 +207,7 @@ func (t *ThreadManagementService) Search(ctx context.Context, searchRequest *dto
 	page.HasNext, page.Items = utils.ProcessPagination(searchRequest.Size, threads)
 
 	if page.HasNext && len(page.Items) > 0 {
-		page.NextCursor, err = query.NextCursor(page.Items[len(page.Items)-1])
-		if err != nil {
-			return page, errors.Internal("building next page cursor", errors.WithCause(err), errors.WithID("service.thread_manager.search.next_cursor"))
-		}
+		page.NextCursor = query.NextCursor(page.Items[len(page.Items)-1])
 	}
 
 	t.enrichUnread(ctx, searchRequest.SelfID, firstDomainID(searchRequest.DomainIDs), page.Items)
