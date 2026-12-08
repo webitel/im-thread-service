@@ -94,7 +94,7 @@ type fakeThreads struct {
 	byID map[uuid.UUID]*model.Thread
 }
 
-func (f *fakeThreads) Search(_ context.Context, req *dto.ThreadSearchRequest) ([]*model.Thread, error) {
+func (f *fakeThreads) Search(_ context.Context, req *dto.ThreadSearchRequest) (model.Page[*model.Thread], error) {
 	out := make([]*model.Thread, 0, len(req.IDs))
 	for _, id := range req.IDs {
 		if t, ok := f.byID[id]; ok {
@@ -102,7 +102,7 @@ func (f *fakeThreads) Search(_ context.Context, req *dto.ThreadSearchRequest) ([
 		}
 	}
 
-	return out, nil
+	return model.Page[*model.Thread]{Items: out}, nil
 }
 
 func updatesReq(cursor string) *impb.GetUpdatesRequest {

@@ -102,6 +102,10 @@ type Thread struct {
 	// the thread query (not scanned); shared with GetThreadUpdates.
 	ReadStates []MemberReadState `json:"read_states,omitempty" db:"-"`
 
+	// SortKey is the text value of the search sort column, used to build the
+	// next page cursor. Nil when the column is NULL or the query had no keyset.
+	SortKey *string `json:"-" db:"-"`
+
 	events []event.Base `db:"-"`
 }
 

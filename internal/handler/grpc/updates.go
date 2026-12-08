@@ -35,7 +35,7 @@ type TagLister interface {
 
 // ThreadSearcher loads threads the way ThreadManagement/Search does.
 type ThreadSearcher interface {
-	Search(ctx context.Context, req *dto.ThreadSearchRequest) ([]*model.Thread, error)
+	Search(ctx context.Context, req *dto.ThreadSearchRequest) (model.Page[*model.Thread], error)
 }
 
 type UpdatesServer struct {
@@ -367,15 +367,15 @@ func (s *UpdatesServer) attachDialog(ctx context.Context, caller updatesCaller, 
 		return nil //nolint:nilerr // journal thread ids are uuids; a bad one just gets no dialog
 	}
 
-	threads, err := s.threads.Search(ctx, &dto.ThreadSearchRequest{
+	page, err := s.threads.Search(ctx, &dto.ThreadSearchRequest{
 		IDs: uuid.UUIDs{id}, DomainIDs: []int{int(caller.domainID)}, SelfID: uuid.MustParse(caller.contactID), Size: 1, Page: 1,
 	})
 	if err != nil {
 		return err
 	}
 
-	if len(threads) > 0 {
-		entry.Dialog = s.out.ConvertToThread(threads[0])
+	if len(page.Items) > 0 {
+		entry.Dialog = s.out.ConvertToThread(page.Items[0])
 		// The preview is top_message and the cursor sits on the response, never on the dialog.
 		entry.Dialog.LastMsg = nil
 		entry.Dialog.UpdatesCursor = ""

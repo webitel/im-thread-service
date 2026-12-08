@@ -14,9 +14,10 @@ type Pagination struct {
 }
 
 type Page[T any] struct {
-	Items   []T  `json:"items"`
-	HasNext bool `json:"has_next"`
-	Total   *int `json:"total,omitempty"`
+	Items      []T    `json:"items"`
+	HasNext    bool   `json:"has_next"`
+	Total      *int   `json:"total,omitempty"`
+	NextCursor string `json:"next_cursor,omitempty"`
 }
 
 type SortField struct {

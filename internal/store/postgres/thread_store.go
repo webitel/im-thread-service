@@ -37,6 +37,7 @@ type (
 		// The real thread id for SearchLeft rows, where "id" above is a
 		// membership-period id instead. Absent (zero) from Search's SQL.
 		ThreadRefID uuid.UUID `json:"-" db:"thread_ref_id"`
+		SortKey     *string   `json:"-" db:"sort_key"`
 	}
 	threadMemberRecord struct {
 		ID        uuid.UUID `json:"id,omitempty" db:"id"`
@@ -275,6 +276,7 @@ func mapThreadRecordToModel(record *threadRecord) (*model.Thread, error) {
 		OwnerBotID:      record.OwnerBotID,
 		Source:          record.Source,
 		Queue:           record.Queue,
+		SortKey:         record.SortKey,
 	}
 
 	if record.CRMContactID != nil {

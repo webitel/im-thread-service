@@ -55,6 +55,7 @@ type (
 		Size         int
 		Sort         string
 		Page         int
+		Cursor       string
 	}
 
 	ContactIdentity struct {

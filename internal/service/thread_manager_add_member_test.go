@@ -412,6 +412,7 @@ type fakeThreadStore struct {
 
 	getResult       *model.Thread
 	getError        error
+	searchResult    []*model.Thread
 	lastQueryObject queryobject.QueryObject
 
 	setCRMContactErr     error
@@ -432,7 +433,7 @@ func (f *fakeThreadStore) ResolveThread(ctx context.Context, q model.ResolveThre
 func (f *fakeThreadStore) Search(_ context.Context, query queryobject.QueryObject) ([]*model.Thread, error) {
 	f.lastQueryObject = query
 
-	return nil, nil
+	return f.searchResult, nil
 }
 
 func (f *fakeThreadStore) LockForUpdate(context.Context, uuid.UUID) error {
