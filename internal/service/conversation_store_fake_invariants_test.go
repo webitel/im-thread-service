@@ -1,24 +1,20 @@
 package service
 
 import (
-	"context"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc/codes"
-
-	"github.com/webitel/webitel-go-kit/pkg/errors"
 
 	"github.com/webitel/im-thread-service/internal/domain/model"
 	"github.com/webitel/im-thread-service/internal/store"
 )
 
-// The fake must keep the invariants service tests rely on, the same ones the
-// postgres store enforces (see conversation_store_integration_test.go).
+// The fake must behave like the postgres store where service tests rely on it
+// (see conversation_store_integration_test.go).
 func TestFakeConversationStore_Invariants(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	s := newFakeConversationStore()
 	threadID := uuid.New()
 
@@ -27,56 +23,31 @@ func TestFakeConversationStore_Invariants(t *testing.T) {
 	_, err := s.FindOpen(ctx, threadID, domainID)
 	require.ErrorIs(t, err, store.ErrConversationNotFound)
 
-	_, err = s.FindLatest(ctx, threadID, domainID)
-	require.ErrorIs(t, err, store.ErrConversationNotFound)
-
-	for name, conv := range map[string]*model.Conversation{
-		"nil":              nil,
-		"no thread":        {DomainID: domainID, FirstMessageID: uuid.New()},
-		"no first message": {ThreadID: threadID, DomainID: domainID},
-		"no domain":        {ThreadID: threadID, FirstMessageID: uuid.New()},
-	} {
-		_, err = s.Open(ctx, conv)
-		assert.Equal(t, codes.InvalidArgument, errors.Code(err), name)
-	}
-
-	a, err := s.Open(ctx, &model.Conversation{ThreadID: threadID, DomainID: domainID, FirstMessageID: uuid.New()})
+	a, err := s.Open(ctx, &model.Conversation{ThreadID: threadID, DomainID: domainID})
 	require.NoError(t, err)
 	require.NotEqual(t, uuid.Nil, a.ID)
 
-	_, err = s.Open(ctx, &model.Conversation{ID: a.ID, ThreadID: uuid.New(), DomainID: domainID, FirstMessageID: uuid.New()})
-	assert.Equal(t, codes.AlreadyExists, errors.Code(err), "a caller-chosen id is unique")
-
-	_, err = s.Open(ctx, &model.Conversation{ThreadID: threadID, DomainID: domainID, FirstMessageID: uuid.New()})
-	require.ErrorIs(t, err, store.ErrConversationAlreadyOpen)
+	_, err = s.Open(ctx, &model.Conversation{ThreadID: threadID, DomainID: domainID})
+	require.Error(t, err, "one open conversation per thread")
 
 	_, err = s.Get(ctx, a.ID, otherDomain)
 	require.ErrorIs(t, err, store.ErrConversationNotFound)
 
-	closed, err := s.Close(ctx, a.ID, otherDomain, model.ConversationCloseFlowEnd)
+	_, err = s.Close(ctx, a.ID, otherDomain, model.ConversationCloseReasonFlowEnd)
+	require.ErrorIs(t, err, store.ErrConversationNotFound, "another domain cannot close it")
+
+	closed, err := s.Close(ctx, a.ID, domainID, model.ConversationCloseReasonFlowEnd)
 	require.NoError(t, err)
-	assert.False(t, closed, "another domain cannot close it")
+	require.NotNil(t, closed)
+	assert.Equal(t, model.ConversationCloseReasonFlowEnd, *closed.CloseReason)
 
-	closed, err = s.Close(ctx, a.ID, domainID, model.ConversationCloseReason("timeout"))
-	assert.Equal(t, codes.InvalidArgument, errors.Code(err))
-	assert.False(t, closed, "an unknown reason closes nothing")
+	_, err = s.Close(ctx, a.ID, domainID, model.ConversationCloseReasonClientLeave)
+	require.ErrorIs(t, err, store.ErrConversationNotFound, "closing twice is a no-op")
 
-	closed, err = s.Close(ctx, a.ID, domainID, model.ConversationCloseFlowEnd)
-	require.NoError(t, err)
-	assert.True(t, closed)
-
-	closed, err = s.Close(ctx, a.ID, domainID, model.ConversationCloseClientLeave)
-	require.NoError(t, err)
-	assert.False(t, closed, "closing twice is a no-op")
-
-	got, err := s.Get(ctx, a.ID, domainID)
-	require.NoError(t, err)
-	assert.Equal(t, model.ConversationCloseFlowEnd, *got.CloseReason)
-
-	b, err := s.Open(ctx, &model.Conversation{ThreadID: threadID, DomainID: domainID, FirstMessageID: uuid.New()})
+	b, err := s.Open(ctx, &model.Conversation{ThreadID: threadID, DomainID: domainID})
 	require.NoError(t, err)
 
-	latest, err := s.FindLatest(ctx, threadID, domainID)
+	open, err := s.FindOpen(ctx, threadID, domainID)
 	require.NoError(t, err)
-	assert.Equal(t, b.ID, latest.ID)
+	assert.Equal(t, b.ID, open.ID)
 }

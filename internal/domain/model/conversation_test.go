@@ -2,24 +2,16 @@ package model
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
 
-func TestConversationCloseReason_Valid(t *testing.T) {
+func TestConversation_IsOpen(t *testing.T) {
 	t.Parallel()
 
-	for _, reason := range []ConversationCloseReason{
-		ConversationCloseFlowEnd,
-		ConversationCloseFlowErr,
-		ConversationCloseClientLeave,
-		ConversationCloseAgentLeave,
-		ConversationCloseFlowLost,
-	} {
-		assert.True(t, reason.Valid(), reason)
-	}
+	closedAt := time.Now()
 
-	for _, reason := range []ConversationCloseReason{"", "timeout", "FLOW_END", "flow_end "} {
-		assert.False(t, reason.Valid(), "%q", reason)
-	}
+	assert.True(t, (&Conversation{}).IsOpen())
+	assert.False(t, (&Conversation{ClosedAt: &closedAt}).IsOpen())
 }
