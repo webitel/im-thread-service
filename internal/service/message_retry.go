@@ -30,6 +30,19 @@ type retryPlan struct {
 	// enriches the "replaced" event like a delete's deleter.
 	actor         shared.Peer
 	actorIdentity *model.ContactIdentity
+
+	// conversationID is the original's conversation, nil when it had none.
+	conversationID *uuid.UUID
+}
+
+// conversation is the original's conversation, which a retry joins whatever
+// conversation the sender would get now; nil when msg is not a retry.
+func (p *retryPlan) conversation() *givenConversation {
+	if p == nil {
+		return nil
+	}
+
+	return &givenConversation{id: p.conversationID}
 }
 
 func (p *retryPlan) replay() bool {
@@ -97,10 +110,11 @@ func (s *MessageService) planRetry(ctx context.Context, retryOf *uuid.UUID, acto
 	}
 
 	return &retryPlan{
-		originalID:    target.ID,
-		threadID:      target.ThreadID,
-		actor:         actor,
-		actorIdentity: s.resolveContactIdentity(ctx, actor.ID, domainID),
+		originalID:     target.ID,
+		threadID:       target.ThreadID,
+		actor:          actor,
+		actorIdentity:  s.resolveContactIdentity(ctx, actor.ID, domainID),
+		conversationID: target.ConversationID,
 	}, nil
 }
 

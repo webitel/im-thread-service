@@ -220,7 +220,7 @@ func (s *MessageService) SendText(ctx context.Context, in *dto.SendTextRequest) 
 	msg.SetMemberFromSlice(thread.Members)
 
 	err = s.uow.WithinTransaction(ctx, func(ctx context.Context, uow store.UnitOfWork) error {
-		saved, err := uow.Messages().SaveMessage(ctx, msg)
+		saved, err := saveInConversation(ctx, uow, msg, uow.Messages().SaveMessage, retry.conversation())
 		if err != nil {
 			return err
 		}
@@ -297,7 +297,7 @@ func (s *MessageService) writeSystemMessage(ctx context.Context, msg *model.Mess
 
 	err := s.uow.WithinTransaction(ctx, func(txCtx context.Context, uow store.UnitOfWork) error {
 		var e error
-		if saved, e = uow.Messages().SaveSystemMessage(txCtx, msg); e != nil {
+		if saved, e = saveInConversation(txCtx, uow, msg, uow.Messages().SaveSystemMessage, nil); e != nil {
 			return e
 		}
 
@@ -411,7 +411,7 @@ func (s *MessageService) SendDocument(ctx context.Context, in *dto.SendDocumentR
 	msg.SetMemberFromSlice(t.Members)
 
 	err = s.uow.WithinTransaction(ctx, func(txCtx context.Context, uow store.UnitOfWork) error {
-		saved, err := uow.Messages().SaveMessage(txCtx, msg)
+		saved, err := saveInConversation(txCtx, uow, msg, uow.Messages().SaveMessage, retry.conversation())
 		if err != nil {
 			return errors.Internal("save message", errors.WithCause(err), errors.WithID("service.message.send_document"))
 		}
@@ -565,7 +565,7 @@ func (s *MessageService) SendLocation(ctx context.Context, msg *model.Message) (
 
 	err = s.uow.WithinTransaction(ctx, func(txCtx context.Context, uow store.UnitOfWork) error {
 		var err error
-		if savedMsg, err = uow.Messages().SaveMessageLocation(txCtx, msg); err != nil {
+		if savedMsg, err = saveInConversation(txCtx, uow, msg, uow.Messages().SaveMessageLocation, retry.conversation()); err != nil {
 			return err
 		}
 
@@ -642,7 +642,7 @@ func (s *MessageService) SendContact(ctx context.Context, msg *model.Message) (*
 
 	err = s.uow.WithinTransaction(ctx, func(txCtx context.Context, uow store.UnitOfWork) error {
 		var err error
-		if savedMsg, err = uow.Messages().SaveMessageContact(txCtx, msg); err != nil {
+		if savedMsg, err = saveInConversation(txCtx, uow, msg, uow.Messages().SaveMessageContact, retry.conversation()); err != nil {
 			return err
 		}
 
@@ -723,7 +723,7 @@ func (s *MessageService) SendInteractive(ctx context.Context, msg *model.Message
 
 	err := s.uow.WithinTransaction(ctx, func(ctx context.Context, uow store.UnitOfWork) error {
 		var err error
-		if savedMsg, err = uow.Messages().SaveInteractiveMessage(ctx, msg); err != nil {
+		if savedMsg, err = saveInConversation(ctx, uow, msg, uow.Messages().SaveInteractiveMessage, nil); err != nil {
 			return err
 		}
 

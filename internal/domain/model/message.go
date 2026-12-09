@@ -71,6 +71,9 @@ type RetryTarget struct {
 	RetriedBy       *uuid.UUID `db:"retried_by"`
 	RetriedByAuthor *uuid.UUID `db:"retried_by_author"`
 	RetriedByThread *uuid.UUID `db:"retried_by_thread"`
+
+	// ConversationID is the original's conversation, the one its retry joins.
+	ConversationID *uuid.UUID `db:"conversation_id"`
 }
 
 type Message struct {
@@ -116,6 +119,11 @@ type Message struct {
 
 	// Seq is the per-thread monotonic sequence number, assigned on message creation.
 	Seq int64 `json:"seq" db:"seq"`
+
+	// ConversationID is the conversation the message belongs to; nil outside
+	// a conversation (internal threads, a bot greeting before the customer
+	// writes, messages from before conversations existed).
+	ConversationID *uuid.UUID `json:"conversation_id,omitempty" db:"conversation_id"`
 
 	Images          []*MessageImage      `json:"images,omitempty" db:"images"`
 	Documents       []*MessageDocument   `json:"documents,omitempty" db:"documents"`
@@ -407,6 +415,7 @@ func (m *Message) WithCreatedEvent(ctx context.Context, sendID string) *Message 
 		MessageID:             m.ID,
 		ThreadID:              m.ThreadID,
 		DomainID:              m.DomainID,
+		ConversationID:        m.ConversationID,
 		From:                  messageFrom,
 		To:                    to,
 		SendID:                sendID,
@@ -482,18 +491,19 @@ func (m *Message) WithEditedEvent(ctx context.Context) *Message {
 	}
 
 	e := event.MessageEdited{
-		MessageID:  m.ID,
-		ThreadID:   m.ThreadID,
-		DomainID:   m.DomainID,
-		EditedBy:   m.actorAsEventMember(),
-		To:         threadDialogsAsEventMembers(m.To),
-		Body:       m.Body,
-		Type:       m.Type.String(),
-		Revision:   m.Version,
-		Seq:        m.Seq,
-		CreatedAt:  m.CreatedAt,
-		OccurredAt: m.UpdatedAt,
-		Metadata:   maps.Clone(m.Metadata),
+		MessageID:      m.ID,
+		ThreadID:       m.ThreadID,
+		DomainID:       m.DomainID,
+		ConversationID: m.ConversationID,
+		EditedBy:       m.actorAsEventMember(),
+		To:             threadDialogsAsEventMembers(m.To),
+		Body:           m.Body,
+		Type:           m.Type.String(),
+		Revision:       m.Version,
+		Seq:            m.Seq,
+		CreatedAt:      m.CreatedAt,
+		OccurredAt:     m.UpdatedAt,
+		Metadata:       maps.Clone(m.Metadata),
 	}
 
 	WithContextPropogatedMetadata(ctx, &e)
@@ -523,15 +533,16 @@ func (m *Message) addDeletedEvent(ctx context.Context, deleter *ContactIdentity,
 	}
 
 	e := event.MessageDeleted{
-		MessageID:  m.ID,
-		ThreadID:   m.ThreadID,
-		DomainID:   m.DomainID,
-		DeletedBy:  m.actorAsMember(deleter),
-		To:         threadDialogsAsEventMembers(m.To),
-		Type:       m.Type.String(),
-		CreatedAt:  m.CreatedAt,
-		OccurredAt: m.DeletedAtOrNow(),
-		ReplacedBy: replacedBy,
+		MessageID:      m.ID,
+		ThreadID:       m.ThreadID,
+		DomainID:       m.DomainID,
+		ConversationID: m.ConversationID,
+		DeletedBy:      m.actorAsMember(deleter),
+		To:             threadDialogsAsEventMembers(m.To),
+		Type:           m.Type.String(),
+		CreatedAt:      m.CreatedAt,
+		OccurredAt:     m.DeletedAtOrNow(),
+		ReplacedBy:     replacedBy,
 	}
 
 	WithContextPropogatedMetadata(ctx, &e)

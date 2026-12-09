@@ -57,6 +57,9 @@ type ReactionResult struct {
 	ThreadID  uuid.UUID
 	ReactedAt time.Time
 	Changed   bool
+
+	// ConversationID is the reacted message's conversation; nil when it has none.
+	ConversationID *uuid.UUID
 }
 
 // MessageReaction is the read-model projection of reactions on a message,
@@ -127,16 +130,17 @@ func (r *Reaction) WithReactionEvent(ctx context.Context, res *ReactionResult, a
 	}
 
 	e := event.MessageReaction{
-		MessageID:  r.MessageID,
-		ThreadID:   r.ThreadID,
-		DomainID:   r.DomainID,
-		Reactor:    reactor,
-		To:         threadDialogsAsEventMembers(r.To),
-		Emoji:      res.Emoji,
-		Action:     action,
-		OccurredAt: res.ReactedAt,
-		SendID:     r.IdempotencyKey,
-		Reactions:  reactions,
+		MessageID:      r.MessageID,
+		ThreadID:       r.ThreadID,
+		DomainID:       r.DomainID,
+		ConversationID: res.ConversationID,
+		Reactor:        reactor,
+		To:             threadDialogsAsEventMembers(r.To),
+		Emoji:          res.Emoji,
+		Action:         action,
+		OccurredAt:     res.ReactedAt,
+		SendID:         r.IdempotencyKey,
+		Reactions:      reactions,
 	}
 
 	WithContextPropogatedMetadata(ctx, &e)
