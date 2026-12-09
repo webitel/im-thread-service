@@ -250,4 +250,52 @@ func TestConversationStore_LockThread_Integration(t *testing.T) {
 	assert.Equal(t, codes.NotFound, errors.Code(err))
 }
 
+// ResolveThread returns who invited each member and the owner bot, which
+// /close reads to tell the customer from an owner someone added.
+func TestThreadStore_ResolveThreadMembersInvitedBy_Integration(t *testing.T) {
+	tx := rolledBackTx(t)
+	customer, agent := uuid.New(), uuid.New()
+	th := newITThread(t, tx, customer, agent)
+
+	_, err := tx.Exec(t.Context(), `update im_thread.thread_dialog set invited_by = $1 where id = $2`, th.member[customer], th.member[agent])
+	require.NoError(t, err)
+
+	_, err = tx.Exec(t.Context(), `update im_thread.thread set owner_bot_id = $1 where id = $2`, th.member[agent], th.id)
+	require.NoError(t, err)
+
+	thread, err := NewThreadStore(tx).ResolveThread(t.Context(), model.ResolveThreadQuery{
+		From: shared.Peer{ID: customer, Type: shared.PeerContact},
+		To:   shared.Peer{ID: th.id, Type: shared.PeerThread},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, thread)
+
+	invitedBy := map[uuid.UUID]*uuid.UUID{}
+	for _, m := range thread.Members {
+		invitedBy[m.ContactID] = m.InvitedBy
+	}
+
+	assert.Equal(t, map[uuid.UUID]*uuid.UUID{customer: nil, agent: ptrTo(th.member[customer])}, invitedBy)
+	assert.Equal(t, ptrTo(th.member[agent]), thread.OwnerBotID, "and the thread's owner bot")
+}
+
+// A member who already left is not removed a second time.
+func TestThreadDialogStore_DeleteLeftMember_Integration(t *testing.T) {
+	tx := rolledBackTx(t)
+	agent := uuid.New()
+	th := newITThread(t, tx, uuid.New(), agent)
+	s := NewThreadDialogStore(tx)
+
+	first, second := "client_leave", "member_removed"
+	require.NoError(t, s.Delete(t.Context(), th.member[agent], &first))
+
+	err := s.Delete(t.Context(), th.member[agent], &second)
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, errors.Code(err))
+
+	var reason *string
+	require.NoError(t, tx.QueryRow(t.Context(), `select leave_reason from im_thread.thread_dialog where id = $1`, th.member[agent]).Scan(&reason))
+	assert.Equal(t, &first, reason, "the first leave reason stays")
+}
+
 func ptrTo[T any](v T) *T { return &v }
