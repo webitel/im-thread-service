@@ -962,7 +962,7 @@ func (t *ThreadManagementService) sendThreadSystemMessage(ctx context.Context, u
 		return nil, errors.New("message recipients cannot be nil")
 	}
 
-	savedMsg, err := uow.Messages().SaveSystemMessage(ctx, msg)
+	savedMsg, err := saveInConversation(ctx, uow, msg, uow.Messages().SaveSystemMessage, nil)
 	if err != nil {
 		return nil, err
 	}

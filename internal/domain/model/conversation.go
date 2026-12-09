@@ -37,3 +37,34 @@ type Conversation struct {
 func (c *Conversation) IsOpen() bool {
 	return c.ClosedAt == nil
 }
+
+// ConversationThread is the thread state a message's conversation is decided
+// from, read under the thread lock.
+type ConversationThread struct {
+	ThreadID uuid.UUID `db:"thread_id"`
+	DomainID int       `db:"domain_id"`
+	// ConversationID is the thread's open conversation; nil when none is open.
+	ConversationID *uuid.UUID `db:"-"`
+	// OwnerBotRole is the thread role of the owner bot, active or not; nil
+	// without an owner bot.
+	OwnerBotRole *ThreadRole `db:"owner_bot_role"`
+
+	SenderIsBot bool `db:"sender_is_bot"`
+	// SenderRole is the sender's thread role; nil without an active membership.
+	SenderRole *ThreadRole `db:"sender_role"`
+	// SenderInvitedBy is the member who added the sender; nil for a founder.
+	SenderInvitedBy *uuid.UUID `db:"sender_invited_by"`
+}
+
+// HasConversations reports whether the thread keeps conversations: its owner
+// bot founded it. A bot added later to a thread founded by people becomes its
+// owner bot without being a founder.
+func (t *ConversationThread) HasConversations() bool {
+	return t.OwnerBotRole != nil && *t.OwnerBotRole == RoleOwner
+}
+
+// SenderIsCustomer reports whether the sender is the customer: the human
+// founder of the thread, added by nobody.
+func (t *ConversationThread) SenderIsCustomer() bool {
+	return t.SenderRole != nil && !t.SenderIsBot && *t.SenderRole == RoleOwner && t.SenderInvitedBy == nil
+}
