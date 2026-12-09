@@ -18,9 +18,11 @@ var _ Outboxer = (*MessageDeleted)(nil)
 type MessageDeleted struct {
 	Journaled
 
-	MessageID        uuid.UUID         `json:"message_id"`
-	ThreadID         uuid.UUID         `json:"thread_id"`
-	DomainID         int32             `json:"domain_id"`
+	MessageID uuid.UUID `json:"message_id"`
+	ThreadID  uuid.UUID `json:"thread_id"`
+	DomainID  int32     `json:"domain_id"`
+	// ConversationID is the conversation the message belongs to; omitted when it has none.
+	ConversationID   *uuid.UUID        `json:"conversation_id,omitempty"`
 	DeletedBy        *Member           `json:"deleted_by,omitempty"`
 	To               []*ThreadMember   `json:"to,omitempty"`
 	Type             string            `json:"type"` // text|document|image|system|interactive|location|contact

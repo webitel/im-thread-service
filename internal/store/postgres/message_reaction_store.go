@@ -23,11 +23,13 @@ func NewMessageReactionStore(q Querier) store.MessageReactionStore {
 
 // reactionOutcome mirrors the single row the SetReaction statement returns.
 type reactionOutcome struct {
-	Allowed   bool       `db:"allowed"`
-	ThreadID  *uuid.UUID `db:"thread_id"` // resolved from the message; nil when not allowed
-	Action    string     `db:"action"`
-	Emoji     string     `db:"emoji"`
-	ReactedAt int64      `db:"reacted_at"` // epoch millis, 0 when nothing is stored
+	Allowed  bool       `db:"allowed"`
+	ThreadID *uuid.UUID `db:"thread_id"` // resolved from the message; nil when not allowed
+	// ConversationID is the message's conversation; nil when it has none.
+	ConversationID *uuid.UUID `db:"conversation_id"`
+	Action         string     `db:"action"`
+	Emoji          string     `db:"emoji"`
+	ReactedAt      int64      `db:"reacted_at"` // epoch millis, 0 when nothing is stored
 }
 
 // setReactionSQL applies declarative set/replace/remove semantics for one
@@ -47,7 +49,7 @@ type reactionOutcome struct {
 // construction, so they never touch the same row within the statement.
 const setReactionSQL = `
 with guard as (
-    select m.thread_id, td.id as member_dialog_id
+    select m.thread_id, m.conversation_id, td.id as member_dialog_id
     from im_message.messages m
     join im_thread.thread_dialog td
         on td.thread_id = m.thread_id
@@ -94,6 +96,7 @@ outcome as (
 select
     exists (select 1 from guard) as allowed,
     (select g.thread_id from guard g) as thread_id,
+    (select g.conversation_id from guard g) as conversation_id,
     coalesce((select o.action from outcome o), 'unchanged') as action,
     coalesce((select o.emoji from outcome o), (select p.emoji from prev p), '') as emoji,
     coalesce(
@@ -143,9 +146,10 @@ func (s *messageReactionStore) SetReaction(ctx context.Context, r *model.Reactio
 	}
 
 	res := &model.ReactionResult{
-		Action:  model.ReactionAction(out.Action),
-		Emoji:   out.Emoji,
-		Changed: out.Action == string(model.ReactionActionSet) || out.Action == string(model.ReactionActionRemoved),
+		Action:         model.ReactionAction(out.Action),
+		Emoji:          out.Emoji,
+		ConversationID: out.ConversationID,
+		Changed:        out.Action == string(model.ReactionActionSet) || out.Action == string(model.ReactionActionRemoved),
 	}
 
 	if out.ThreadID != nil {

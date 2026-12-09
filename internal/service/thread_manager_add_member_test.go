@@ -174,9 +174,14 @@ func (f fakeUnitOfWork) ContactCandidates() store.ContactCandidateStore {
 	return f.candidateStore
 }
 
-// Conversations has no per-call default: the store keeps state across calls
-// of one test, so tests that use it inject newFakeConversationStore().
+// Conversations defaults to a stateless store of threads without
+// conversations; the stateful fake keeps state across calls of one test, so
+// tests that use conversations inject newFakeConversationStore().
 func (f fakeUnitOfWork) Conversations() store.ConversationStore {
+	if f.conversationStore == nil {
+		return noConversationStore{}
+	}
+
 	return f.conversationStore
 }
 
@@ -678,8 +683,13 @@ func (f *fakeMessageStore) ReplaceFailedMessage(_ context.Context, originalID, r
 	}
 
 	now := time.Now().UTC()
+	replaced := &model.Message{ID: originalID, ThreadID: threadID, SenderID: actorID, Type: model.MessageTypeText, DeletedAt: &now}
 
-	return &model.Message{ID: originalID, ThreadID: threadID, SenderID: actorID, Type: model.MessageTypeText, DeletedAt: &now}, nil
+	if target := f.retryTargets[originalID]; target != nil {
+		replaced.ConversationID = target.ConversationID
+	}
+
+	return replaced, nil
 }
 
 func (f *fakeMessageStore) GetRetryTarget(_ context.Context, id uuid.UUID, _ int32) (*model.RetryTarget, error) {

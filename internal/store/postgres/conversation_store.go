@@ -67,6 +67,56 @@ func (s *conversationStore) Get(ctx context.Context, id uuid.UUID, domainID int)
 	})
 }
 
+func (s *conversationStore) LockThread(ctx context.Context, threadID uuid.UUID, domainID int, senderID uuid.UUID) (*model.ConversationThread, error) {
+	const op = "postgres.conversation_store.lock_thread"
+
+	// The owner bot's membership is read active or not, so a thread keeps its
+	// conversations after its owner bot left.
+	const query = `
+		select
+			t.id as thread_id, t.domain_id,
+			ob.thread_role as owner_bot_role,
+			coalesce(d.is_bot, false) as sender_is_bot,
+			d.thread_role as sender_role, d.invited_by as sender_invited_by
+		from im_thread.thread t
+		left join im_thread.thread_dialog ob on ob.id = t.owner_bot_id and ob.thread_id = t.id
+		left join im_thread.thread_dialog d
+			on d.thread_id = t.id and d.member_id = @SenderID and d.deleted_at is null
+		where t.id = @ThreadID and t.domain_id = @DomainID
+		for no key update of t`
+
+	rows, err := s.db.Query(ctx, query, pgx.NamedArgs{
+		"ThreadID": threadID,
+		"DomainID": domainID,
+		"SenderID": senderID,
+	})
+	if err != nil {
+		return nil, werrors.Internal("locking thread", werrors.WithCause(err), werrors.WithID(op))
+	}
+
+	thread, err := pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByNameLax[model.ConversationThread])
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, werrors.NotFound("thread not found", werrors.WithID(op))
+		}
+
+		return nil, werrors.Internal("locking thread", werrors.WithCause(err), werrors.WithID(op))
+	}
+
+	// A separate statement: it takes a snapshot after the lock is granted, so
+	// it sees a conversation opened by the transaction that held the lock.
+	conv, err := s.FindOpen(ctx, threadID, domainID)
+	if err != nil && !errors.Is(err, store.ErrConversationNotFound) {
+		return nil, err
+	}
+
+	if conv != nil {
+		thread.ConversationID = &conv.ID
+	}
+
+	return thread, nil
+}
+
 func (s *conversationStore) Close(ctx context.Context, id uuid.UUID, domainID int, reason model.ConversationCloseReason) (*model.Conversation, error) {
 	const query = `
 		update im_thread.conversation
