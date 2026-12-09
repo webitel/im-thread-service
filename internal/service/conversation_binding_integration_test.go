@@ -32,13 +32,30 @@ import (
 const itConversationDomainID = 2147480002
 
 // recordingOutboxUoW is the real unit of work with the outbox kept in memory.
+// hold, when set, runs before a transaction commits, while it still holds its
+// locks.
 type recordingOutboxUoW struct {
 	store.UnitOfWork
 
 	outbox *fakeOutboxStore
+	hold   func()
 }
 
 func (u recordingOutboxUoW) Outbox() store.OutboxStore { return u.outbox }
+
+func (u recordingOutboxUoW) WithinTransaction(ctx context.Context, fn func(context.Context, store.UnitOfWork) error) error {
+	return u.UnitOfWork.WithinTransaction(ctx, func(ctx context.Context, tx store.UnitOfWork) error {
+		if err := fn(ctx, recordingOutboxUoW{UnitOfWork: tx, outbox: u.outbox}); err != nil {
+			return err
+		}
+
+		if u.hold != nil {
+			u.hold()
+		}
+
+		return nil
+	})
+}
 
 func TestSaveInConversation_ConcurrentCustomerMessages_Integration(t *testing.T) {
 	dsn := os.Getenv("POSTGRES_DSN")
