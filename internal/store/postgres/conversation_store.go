@@ -148,3 +148,46 @@ func (s *conversationStore) queryOne(ctx context.Context, op, query string, args
 
 	return conv, nil
 }
+
+func (s *conversationStore) BeginConversation(
+	ctx context.Context,
+	threadID, memberID, startMessageID uuid.UUID,
+	domainID int64,
+) (uuid.UUID, error) {
+	const stmt = `
+		select im_thread.begin_conversation(
+			@ThreadID::uuid,
+			@DomainID::bigint,
+			@MemberID::uuid,
+			@StartMessageID::uuid);
+	`
+
+	rows, err := s.db.Query(ctx, stmt, pgx.NamedArgs{
+		"ThreadID":       threadID,
+		"DomainID":       domainID,
+		"MemberID":       memberID,
+		"StartMessageID": nilIfZeroUUID(startMessageID),
+	})
+	if err != nil {
+		return uuid.Nil, werrors.Internal(
+			"beginning conversation",
+			werrors.WithCause(err),
+			werrors.WithID("postgres.conversation_store.begin_conversation.query"),
+		)
+	}
+
+	result, err := pgx.CollectOneRow(rows, pgx.RowTo[uuid.NullUUID])
+	if err != nil {
+		return uuid.Nil, werrors.Internal(
+			"collecting beginned conversation id",
+			werrors.WithCause(err),
+			werrors.WithID("postgres.conversation_store.begin_conversation.collect"),
+		)
+	}
+
+	if !result.Valid {
+		return uuid.Nil, werrors.Wrap(store.ErrBeginConversationNil, werrors.WithID("postgres.conversation_store.begin_conversation.null_response"))
+	}
+
+	return result.UUID, nil
+}
