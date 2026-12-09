@@ -117,7 +117,7 @@ create view "im_thread"."v_messages" as
           ORDER BY td.id DESC
          LIMIT 1) tm ON true
      LEFT JOIN im_message.buttons_callback bc ON m.type = 5 AND bc.in_reply_to = m.id;
-;
+
 
 -- +goose Down
 drop view if exists "im_thread"."v_messages";
@@ -214,4 +214,3 @@ create view "im_thread"."v_messages" as
           ORDER BY td.id DESC
          LIMIT 1) tm ON true
      LEFT JOIN im_message.buttons_callback bc ON m.type = 5 AND bc.in_reply_to = m.id;
-;

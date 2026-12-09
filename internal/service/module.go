@@ -38,6 +38,7 @@ var Module = fx.Module(
 		NewThreadPreviewService,
 		NewMessageHistory,
 		NewMediaProcessor,
+		NewConversation,
 		fx.Annotate(NewDirectThreadCreatorGuard, fx.As(new(DirectThreadCreatorGuarder))),
 		fx.Annotate(
 			NewDirectThreadCreator,

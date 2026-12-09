@@ -2,7 +2,7 @@
 set -euo pipefail
 
 CONTAINER="${PGTEST_CONTAINER:-im-thread-pgtest}"
-IMAGE="${PGTEST_IMAGE:-postgres:16}"
+IMAGE="${PGTEST_IMAGE:-postgres:18-alpine}"
 HOST_PORT="${PGTEST_PORT:-5433}"
 PASSWORD="postgres"
 DB="postgres"
@@ -39,10 +39,17 @@ done
 export POSTGRES_DSN="postgres://postgres:${PASSWORD}@localhost:${HOST_PORT}/${DB}?sslmode=disable"
 echo ">> POSTGRES_DSN=$POSTGRES_DSN"
 
+MIGRATIONS_DIR="${MIGRATIONS_DIR:-$ROOT/migrations}"
+
+echo ">> migrations ($MIGRATIONS_DIR)"
+goose -dir "$MIGRATIONS_DIR" postgres "$POSTGRES_DSN" up
+
 cd "$ROOT"
 
 echo ">> unit"
 go test ./... 2>&1 | grep -vE '\[no test files\]' || true
+
+
 
 echo ">> integration"
 go test -tags=integration -count=1 \
