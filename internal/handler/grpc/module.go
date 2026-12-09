@@ -21,6 +21,7 @@ var Module = fx.Module("message_grpc",
 		NewThreadTagServer,
 		NewThreadPreviewServer,
 		NewContactIdentificationServer,
+		NewConversationServer,
 
 		fx.Annotate(
 			service.NewThreadVariables,
@@ -35,7 +36,7 @@ var Module = fx.Module("message_grpc",
 	fx.Invoke(RegisterThreadPermissionServer),
 	fx.Invoke(RegisterThreadTagServer),
 	fx.Invoke(RegisterThreadPreviewServer),
-	fx.Invoke(RegisterContactIdentificationServer),
+	fx.Invoke(RegisterContactIdentificationServer, RegisterConversationServer),
 )
 
 func RegisterMessageServer(
@@ -75,4 +76,8 @@ func RegisterThreadTagServer(srv *grpcsrv.Server, svc *ThreadTagManagementServer
 
 func RegisterThreadPreviewServer(srv *grpcsrv.Server, svc *ThreadPreviewServer) {
 	impb.RegisterThreadPreviewServiceServer(srv.Server, svc)
+}
+
+func RegisterConversationServer(srv *grpcsrv.Server, svc *ConversationServer) {
+	impb.RegisterConversationServiceServer(srv.Server, svc)
 }

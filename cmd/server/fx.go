@@ -129,6 +129,10 @@ var serviceToHandlerBridgeModule = fx.Module(
 			return s
 		},
 
+		func(s *service.Conversation) grpchandler.ConversationLifecycler {
+			return s
+		},
+
 		func(s *service.MessageService) grpchandler.MessageService {
 			return s
 		},

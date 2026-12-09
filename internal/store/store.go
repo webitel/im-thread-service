@@ -32,7 +32,9 @@ var ErrPreviewNotActive = errors.New("thread preview is not active")
 
 // ErrConversationNotFound is returned by ConversationStore when no
 // conversation matches in the domain.
-var ErrConversationNotFound = errors.New("conversation not found")
+var ErrConversationNotFound = errors.New("conversation: not found")
+
+var ErrBeginConversationNil = errors.New("conversation: begin returned null")
 
 type Store interface {
 	Messages() MessageStore
@@ -330,6 +332,8 @@ type ConversationStore interface {
 	// Close closes an open conversation and returns it; ErrConversationNotFound
 	// when it is already closed or not in the domain.
 	Close(ctx context.Context, id uuid.UUID, domainID int, reason model.ConversationCloseReason) (*model.Conversation, error)
+
+	BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error)
 }
 
 // ContactCandidateStore keeps the CRM contacts identified for a thread.

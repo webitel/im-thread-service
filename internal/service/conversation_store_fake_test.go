@@ -25,6 +25,11 @@ type fakeConversationStore struct {
 	now     func() time.Time
 }
 
+// BeginConversation implements [store.ConversationStore].
+func (f *fakeConversationStore) BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error) {
+	panic("unimplemented")
+}
+
 type fakeConversationThread struct {
 	domainID     int
 	ownerBotRole *model.ThreadRole
@@ -186,6 +191,11 @@ func (f *fakeConversationStore) LockThread(_ context.Context, threadID uuid.UUID
 // noConversationStore is fakeUnitOfWork's default: every thread is one
 // without conversations, so tests that do not care never open one.
 type noConversationStore struct{}
+
+// BeginConversation implements [store.ConversationStore].
+func (n noConversationStore) BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error) {
+	panic("unimplemented")
+}
 
 var _ store.ConversationStore = noConversationStore{}
 
