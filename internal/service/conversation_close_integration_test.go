@@ -27,20 +27,13 @@ import (
 	"github.com/webitel/im-thread-service/internal/store/postgres"
 )
 
-// Closing a conversation on a real Postgres. The rows are committed (the
-// parallel calls must see each other's) and deleted at the end; all data is
-// synthetic and outbox events are recorded in memory instead of being written
-// for the relay.
-//
-//	POSTGRES_DSN=postgres://... go test -tags=integration -run 'Close|CompleteBotControl' ./internal/service/ -count=1 -v
+// Rows are committed (parallel calls must see each other's) and deleted at the end.
 
-// closeIT is a customer thread founded by the customer and its owner bot,
-// which controls it.
+// closeIT: a thread founded by the customer and its owner bot, which controls it.
 type closeIT struct {
 	pool *pgxpool.Pool
 	uow  store.UnitOfWork
-	// app is the application_name of the pool's sessions, which tells them
-	// apart from other sessions of a shared database.
+	// app tells the pool's sessions apart on a shared database.
 	app string
 
 	threadID                  uuid.UUID
@@ -110,8 +103,7 @@ func (f *closeIT) exec(t *testing.T, sql string, args ...any) {
 	require.NoError(t, err)
 }
 
-// threads is the thread service on the real stores; hold is as in
-// recordingOutboxUoW.
+// hold is as in recordingOutboxUoW.
 func (f *closeIT) threads(outbox *fakeOutboxStore, hold func()) *ThreadManagementService {
 	return &ThreadManagementService{
 		logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -128,7 +120,6 @@ func (f *closeIT) complete(ctx context.Context, svc *ThreadManagementService, me
 	})
 }
 
-// customerWrites saves a customer text message and returns its conversation.
 func (f *closeIT) customerWrites(ctx context.Context, outbox *fakeOutboxStore, hold func()) (*uuid.UUID, error) {
 	var conv *uuid.UUID
 
@@ -156,7 +147,6 @@ func (f *closeIT) customerWrites(ctx context.Context, outbox *fakeOutboxStore, h
 	return conv, err
 }
 
-// closeReason returns why conv was closed; nil while it is open.
 func (f *closeIT) closeReason(t *testing.T, conv uuid.UUID) *string {
 	t.Helper()
 
@@ -166,8 +156,6 @@ func (f *closeIT) closeReason(t *testing.T, conv uuid.UUID) *string {
 	return reason
 }
 
-// requireWaitingForLock waits until one of the pool's sessions is blocked on
-// a lock.
 func (f *closeIT) requireWaitingForLock(t *testing.T, msg string) {
 	t.Helper()
 
@@ -220,8 +208,7 @@ func TestCompleteBotControl_Conversation_Integration(t *testing.T) {
 	require.NotNil(t, second)
 	assert.NotEqual(t, *first, *second, "the customer's next message opens a new conversation")
 
-	// The owner schema ends while a transient bot works: the bot holds the
-	// conversation, and its completion closes it.
+	// The transient bot holds the conversation; its completion closes it.
 	transient = f.transientTakesOver(t)
 
 	require.NoError(t, f.complete(ctx, svc, f.botDialog))
@@ -258,9 +245,7 @@ func TestCompleteBotControl_Conversation_Integration(t *testing.T) {
 	}), "a completion for a thread that is gone is ignored")
 }
 
-// An agent who handed the thread back to the bot no longer holds the
-// conversation: the owner schema resumes and its end closes it, although the
-// agent is removed from the thread only afterwards.
+// An agent who handed back no longer holds the conversation, though removed only later.
 func TestCompleteBotControl_AfterHandBack_Integration(t *testing.T) {
 	f := newCloseIT(t)
 	ctx := t.Context()
@@ -395,10 +380,7 @@ func TestCloseCommand_CustomerEndsConversation_Integration(t *testing.T) {
 	assert.NotEqual(t, *conv, *next, "the customer's next message opens a new conversation")
 }
 
-// With a transient bot over the owner bot, the customer's /close stops both
-// and grants control to neither, so no schema starts until the customer
-// writes again: while the transient bot controls the thread, and while it
-// waits under an agent.
+// The customer's /close stops a transient and the owner bot and grants control to neither.
 func TestCloseCommand_CustomerStopsEveryBot_Integration(t *testing.T) {
 	for _, underAgent := range []bool{false, true} {
 		name := "transient bot in control"
@@ -489,8 +471,7 @@ func (failingAgentRemover) RemoveAgents(context.Context, store.UnitOfWork, *dto.
 	return nil, errors.New("synthetic failure")
 }
 
-// A /close that fails part way changes nothing: the bot keeps control, the
-// conversation stays open and no bot_stopped is saved.
+// A /close failing part way changes nothing.
 func TestCloseCommand_FailureRollsBack_Integration(t *testing.T) {
 	f := newCloseIT(t)
 	ctx := t.Context()
@@ -533,9 +514,8 @@ func TestCloseCommand_FailureRollsBack_Integration(t *testing.T) {
 	assert.Zero(t, stopped)
 }
 
-// held runs call in a goroutine and returns once its transaction is about to
-// commit, still holding its locks; release lets it commit. A failed test
-// releases it too, so the cleanup never waits for its locks.
+// held runs call until just before its commit, locks held; release lets it commit.
+// A failed test releases it too, so cleanup never waits.
 func held(t *testing.T, call func(hold func()) error) (release func(), done <-chan error) {
 	t.Helper()
 
@@ -562,8 +542,7 @@ func held(t *testing.T, call func(hold func()) error) (release func(), done <-ch
 	return release, finished
 }
 
-// The owner flow's completion locks the thread, so it sees what a parallel
-// call committed and the parallel call sees what it committed.
+// Complete locks the thread, so it and a parallel call see each other's commits.
 func TestCompleteBotControl_ThreadLock_Integration(t *testing.T) {
 	t.Run("waits for an agent being added", func(t *testing.T) {
 		f := newCloseIT(t)

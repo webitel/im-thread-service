@@ -13,11 +13,8 @@ import (
 	"github.com/webitel/im-thread-service/internal/store"
 )
 
-// fakeConversationStore is an in-memory store.ConversationStore. Like the
-// unique index in the database, it refuses a second open conversation of a
-// thread. Threads and members exist once added (addThread, addMember) and
-// are what LockThread reports. fakeUnitOfWork has no rollback, so what a
-// failed transaction opened stays opened.
+// fakeConversationStore refuses a second open conversation of a thread, like the unique
+// index. It has no rollback: what a failed transaction opened stays.
 type fakeConversationStore struct {
 	mu      sync.Mutex
 	conv    map[uuid.UUID]*model.Conversation
@@ -146,8 +143,7 @@ func (f *fakeConversationStore) ClearFlowEnded(_ context.Context, threadID uuid.
 	return nil
 }
 
-// addThread registers a thread founded by its owner bot, or one without an
-// owner bot when withOwnerBot is false.
+// addThread with withOwnerBot false adds a thread without an owner bot.
 func (f *fakeConversationStore) addThread(threadID uuid.UUID, domainID int, withOwnerBot bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -162,8 +158,7 @@ func (f *fakeConversationStore) addThread(threadID uuid.UUID, domainID int, with
 	f.threads[threadID] = th
 }
 
-// ownerBotAddedLater turns an added thread into one founded by people, whose
-// owner bot was added afterwards.
+// ownerBotAddedLater makes a thread founded by people, its owner bot added later.
 func (f *fakeConversationStore) ownerBotAddedLater(threadID uuid.UUID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -172,8 +167,7 @@ func (f *fakeConversationStore) ownerBotAddedLater(threadID uuid.UUID) {
 	f.threads[threadID].ownerBotRole = &role
 }
 
-// addMember registers an active member of an added thread. A founder
-// (model.RoleOwner) was added by nobody; any other role was added by someone.
+// addMember: a founder (model.RoleOwner) was added by nobody, others by someone.
 func (f *fakeConversationStore) addMember(threadID, contactID uuid.UUID, isBot bool, role model.ThreadRole) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -213,8 +207,7 @@ func (f *fakeConversationStore) LockThread(_ context.Context, threadID uuid.UUID
 	return state, nil
 }
 
-// noConversationStore is fakeUnitOfWork's default: every thread is one
-// without conversations, so tests that do not care never open one.
+// noConversationStore is the default: no thread keeps conversations.
 type noConversationStore struct{}
 
 // BeginConversation implements [store.ConversationStore].
