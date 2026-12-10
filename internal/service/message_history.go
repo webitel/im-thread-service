@@ -75,7 +75,7 @@ func (s *MessageHistoryService) Search(ctx context.Context, hmiDTO *dto.HistoryM
 		return nil, empty, errors.InvalidArgument("caller identity is required", errors.WithID("service.message_history.search"))
 	}
 
-	if hmiDTO.ConversationID != uuid.Nil && len(hmiDTO.ThreadIDs) != 1 {
+	if hmiDTO.ConversationID != uuid.Nil && (len(hmiDTO.ThreadIDs) != 1 || hmiDTO.ThreadIDs[0] == uuid.Nil) {
 		return nil, empty, errors.InvalidArgument("conversation filter requires thread_id", errors.WithID("service.message_history.search"))
 	}
 
