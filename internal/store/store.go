@@ -30,9 +30,11 @@ var ErrMessageNotVisible = errors.New("message not visible to caller")
 // (revoked_at is null and expires_at > now()) matches, or it is no longer active.
 var ErrPreviewNotActive = errors.New("thread preview is not active")
 
-var ErrConversationNotFound = errors.New("conversation: not found")
-
-var ErrBeginConversationNil = errors.New("conversation: begin returned null")
+var (
+	ErrConversationNotFound       = errors.New("conversation: not found")
+	ErrConversationBeginNil       = errors.New("conversation: begin returned null")
+	ErrConversationFlowLostNoRows = errors.New("conversation: zero rows closed during flow closed")
+)
 
 type Store interface {
 	Messages() MessageStore
@@ -324,6 +326,9 @@ type ConversationStore interface {
 	List(ctx context.Context, threadID uuid.UUID, domainID, offset, limit int) ([]*model.Conversation, error)
 
 	BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error)
+
+	ReportFlowLost(ctx context.Context, threadID, memberID, conversationID string) (*model.Conversation, error)
+	BatchReportFlowLost(ctx context.Context, batch []*model.ConversationFlowLost) ([]*model.Conversation, error)
 
 	// MarkFlowEnded records that the owner flow ended while someone held the conversation.
 	MarkFlowEnded(ctx context.Context, id uuid.UUID, domainID int) error

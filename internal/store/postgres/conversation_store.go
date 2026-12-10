@@ -241,8 +241,213 @@ func (s *conversationStore) BeginConversation(
 	}
 
 	if !result.Valid {
-		return uuid.Nil, werrors.Wrap(store.ErrBeginConversationNil, werrors.WithID("postgres.conversation_store.begin_conversation.null_response"))
+		return uuid.Nil, werrors.Wrap(store.ErrConversationBeginNil, werrors.WithID("postgres.conversation_store.begin_conversation.null_response"))
 	}
 
 	return result.UUID, nil
+}
+
+func (s *conversationStore) ReportFlowLost(
+	ctx context.Context,
+	threadID, memberID, conversationID string,
+) (*model.Conversation, error) {
+	const stmt = `
+		with has_active_agents as (
+			select exists (
+				select 1
+				from "im_thread"."thread_dialog" as "td"
+				where "td"."thread_id" = @ThreadID::uuid
+					and "td"."is_bot" is false
+					and "td"."thread_role" = any(@AgentRoles::int[])
+					and "td"."deleted_at" is null
+			) as has
+		),
+		conversation_upd as (
+			update "im_thread"."conversation" as "c"
+			set "closed_at" = case when "aa"."has" is false then now() else "c"."closed_at" end,
+				"flow_ended_at" = coalesce("c"."flow_ended_at", now()),
+				"close_reason" = coalesce(nullif("c"."close_reason", ''), @CloseReason::text)
+			from "im_thread"."thread" as "t"
+			cross join "has_active_agents" as "aa"
+			where "c"."id" = @ConversationID::uuid
+				and "c"."thread_id" = @ThreadID::uuid
+				and "c"."closed_at" is null
+				and "t"."id" = "c"."thread_id"
+				and "t"."owner_bot_id" = @MemberID::uuid
+			returning "c"."id", "c"."thread_id", "c"."domain_id", "c"."close_reason", "c"."closed_at", "c"."flow_ended_at"
+		)
+		select
+			"c"."id" as "id",
+			"c"."thread_id" as "thread_id",
+			"c"."domain_id" as "domain_id",
+			"c"."close_reason" as "close_reason",
+			"c"."closed_at" as "closed_at",
+			"c"."flow_ended_at" as "flow_ended_at"
+		from "conversation_upd" as "c"
+		where "c"."closed_at" is not null;
+	`
+
+	rows, err := s.db.Query(ctx, stmt, pgx.NamedArgs{
+		"ThreadID":       threadID,
+		"ConversationID": conversationID,
+		"MemberID":       memberID,
+		"CloseReason":    model.ConversationCloseReasonFlowLost,
+		"AgentRoles":     []int{int(model.RoleAdmin), int(model.RoleMember), int(model.RoleSupervisor)},
+	})
+	if err != nil {
+		return nil, werrors.Internal(
+			"closing conversation on flow lost",
+			werrors.WithCause(err),
+			werrors.WithID("postgres.conversation_store.report_flow_lost.query"),
+			werrors.WithValue("thread_id", threadID),
+			werrors.WithValue("conversation_id", conversationID),
+			werrors.WithValue("member_id", memberID),
+		)
+	}
+
+	conversation, err := pgx.CollectOneRow(rows, pgx.RowToAddrOfStructByNameLax[model.Conversation])
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, werrors.Wrap(
+				store.ErrConversationFlowLostNoRows,
+				werrors.WithCause(err),
+				werrors.WithID("postgres.conversation_store.report_flow_lost.no_result"),
+			)
+		}
+
+		return nil, werrors.Internal(
+			"collecting conversation on flow lost",
+			werrors.WithCause(err),
+			werrors.WithID("postgres.conversation_store.report_flow_lost.collect"),
+			werrors.WithValue("thread_id", threadID),
+			werrors.WithValue("conversation_id", conversationID),
+			werrors.WithValue("member_id", memberID),
+		)
+	}
+
+	return conversation, nil
+}
+
+func (s *conversationStore) BatchReportFlowLost(
+	ctx context.Context,
+	batch []*model.ConversationFlowLost,
+) ([]*model.Conversation, error) {
+	var (
+		conversationIDs = make([]string, len(batch))
+		threadIDs       = make([]string, len(batch))
+		memberIDs       = make([]string, len(batch))
+	)
+
+	for i, b := range batch {
+		conversationIDs[i] = b.ConversationID
+		threadIDs[i] = b.ThreadID
+		memberIDs[i] = b.MemberID
+	}
+
+	const lockStmt = `
+		select "c"."id"
+		from "im_thread"."conversation" as "c"
+		where "c"."id" = any(@ConversationIDs::uuid[])
+			and "c"."closed_at" is null
+		order by "c"."id" asc
+		for update of "c";
+	`
+
+	if _, err := s.db.Exec(ctx, lockStmt, pgx.NamedArgs{
+		"ConversationIDs": conversationIDs,
+	}); err != nil {
+		return nil, werrors.Internal(
+			"locking conversations on batch flow lost",
+			werrors.WithCause(err),
+			werrors.WithID("postgres.conversation_store.batch_report_flow_lost.lock"),
+		)
+	}
+
+	const stmt = `
+		with targets as (
+			select distinct on ("t"."conversation_id")
+				"t"."conversation_id", "t"."member_id", "t"."thread_id"
+			from unnest(
+				@ConversationIDs::uuid[],
+				@MemberIDs::uuid[],
+				@ThreadIDs::uuid[]
+			) as "t"("conversation_id", "member_id", "thread_id")
+			where exists (
+				select 1
+				from "im_thread"."thread" as "th"
+				where "th"."id" = "t"."thread_id"
+					and "th"."owner_bot_id" = "t"."member_id"
+			)
+			order by "t"."conversation_id"
+		),
+		candidates as (
+			select
+				"c"."id",
+				not exists (
+					select 1
+					from "im_thread"."thread_dialog" as "td"
+					where "td"."thread_id" = "c"."thread_id"
+						and "td"."is_bot" is false
+						and "td"."thread_role" = any(@AgentRoles::int[])
+						and "td"."deleted_at" is null
+				) as "no_agents"
+			from "targets" as "tg"
+			inner join "im_thread"."conversation" as "c" on "c"."id" = "tg"."conversation_id"
+				and "c"."thread_id" = "tg"."thread_id"
+				and "c"."closed_at" is null
+			inner join "im_thread"."thread" as "th" on "c"."thread_id" = "th"."id"
+				and "th"."owner_bot_id" = "tg"."member_id"
+		),
+		upd as (
+			update "im_thread"."conversation" as "c"
+			set "flow_ended_at" = coalesce("c"."flow_ended_at", now()),
+				"closed_at" = case when "cand"."no_agents" then now() else "c"."closed_at" end,
+				"close_reason" = coalesce(nullif("c"."close_reason", ''), @CloseReason::text)
+			from "candidates" as "cand"
+			where "c"."id" = "cand"."id"
+				and "c"."closed_at" is null
+			returning
+				"c"."id",
+				"c"."close_reason",
+				"c"."closed_at",
+				"c"."thread_id",
+				"c"."domain_id",
+				"c"."flow_ended_at"
+		)
+		select
+			"u"."id" as "id",
+			"u"."close_reason" as "close_reason",
+			"u"."closed_at" as "closed_at",
+			"u"."thread_id" as "thread_id",
+			"u"."domain_id" as "domain_id",
+			"u"."flow_ended_at" as "flow_ended_at"
+		from "upd" as "u"
+		where "u"."closed_at" is not null;
+	`
+
+	rows, err := s.db.Query(ctx, stmt, pgx.NamedArgs{
+		"ConversationIDs": conversationIDs,
+		"MemberIDs":       memberIDs,
+		"ThreadIDs":       threadIDs,
+		"CloseReason":     model.ConversationCloseReasonFlowLost,
+		"AgentRoles":      []int{int(model.RoleAdmin), int(model.RoleMember), int(model.RoleSupervisor)},
+	})
+	if err != nil {
+		return nil, werrors.Internal(
+			"batch closing conversations on flow lost",
+			werrors.WithCause(err),
+			werrors.WithID("postgres.conversation_store.batch_report_flow_lost.query"),
+		)
+	}
+
+	closed, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByNameLax[model.Conversation])
+	if err != nil {
+		return nil, werrors.Internal(
+			"collecting batch flow report lost result",
+			werrors.WithCause(err),
+			werrors.WithID("postgres.conversation_store.batch_report_flow_lost.collect"),
+		)
+	}
+
+	return closed, nil
 }

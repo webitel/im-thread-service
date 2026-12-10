@@ -24,6 +24,16 @@ type fakeConversationStore struct {
 	now     func() time.Time
 }
 
+// BatchReportFlowLost implements [store.ConversationStore].
+func (f *fakeConversationStore) BatchReportFlowLost(ctx context.Context, batch []*model.ConversationFlowLost) ([]*model.Conversation, error) {
+	panic("unimplemented")
+}
+
+// ReportFlowLost implements [store.ConversationStore].
+func (f *fakeConversationStore) ReportFlowLost(ctx context.Context, threadID, memberID, conversationID string) (*model.Conversation, error) {
+	panic("unimplemented")
+}
+
 // BeginConversation implements [store.ConversationStore].
 func (f *fakeConversationStore) BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error) {
 	panic("unimplemented")
@@ -239,6 +249,16 @@ func (f *fakeConversationStore) LockThread(_ context.Context, threadID uuid.UUID
 
 // noConversationStore is the default: no thread keeps conversations.
 type noConversationStore struct{}
+
+// BatchReportFlowLost implements [store.ConversationStore].
+func (n noConversationStore) BatchReportFlowLost(ctx context.Context, batch []*model.ConversationFlowLost) ([]*model.Conversation, error) {
+	panic("unimplemented")
+}
+
+// ReportFlowLost implements [store.ConversationStore].
+func (n noConversationStore) ReportFlowLost(ctx context.Context, threadID, memberID, conversationID string) (*model.Conversation, error) {
+	panic("unimplemented")
+}
 
 // BeginConversation implements [store.ConversationStore].
 func (n noConversationStore) BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error) {
