@@ -860,7 +860,6 @@ func TestReleaseBotControl_DivergedState_ClearsControllerAndPublishesReleased(t 
 	require.Nil(t, findGrantedEvent(outboxStore), "nothing to grant when clearing a diverged controller")
 }
 
-// releasedEvents returns every BotControlReleased event from outbox, in order.
 func releasedEvents(outbox *fakeOutboxStore) []*event.BotControlReleased {
 	var out []*event.BotControlReleased
 
@@ -873,9 +872,7 @@ func releasedEvents(outbox *fakeOutboxStore) []*event.BotControlReleased {
 	return out
 }
 
-// TestReleaseBotControl_All_ReleasesEveryBot covers the customer's /close with a transient bot
-// over the owner bot: both leave the stack, top first, each release is announced with
-// client_leave and control is granted to neither.
+// The customer's /close pops every bot, top first, and grants control to neither.
 func TestReleaseBotControl_All_ReleasesEveryBot(t *testing.T) {
 	threadID := uuid.New()
 	ownerBotID, transientID := uuid.New(), uuid.New()
@@ -925,9 +922,8 @@ func TestReleaseBotControl_All_ReleasesEveryBot(t *testing.T) {
 	require.Nil(t, findGrantedEvent(outboxStore), "the owner bot below is not granted control")
 }
 
-// TestReleaseBotControl_All_OwnerBotOffStack_PublishesReleased covers the customer's /close while
-// no bot is on the stack or in control, as when the owner bot took control back off the stack and
-// then waits under an agent: its release is still announced, so the waiting schema is stopped.
+// With no bot on the stack or in control, the customer's /close still announces the
+// owner bot's release, so a schema waiting under an agent stops.
 func TestReleaseBotControl_All_OwnerBotOffStack_PublishesReleased(t *testing.T) {
 	threadID := uuid.New()
 	ownerBotID, ownerBotContactID := uuid.New(), uuid.New()
@@ -977,8 +973,7 @@ func TestReleaseBotControl_All_OwnerBotOffStack_PublishesReleased(t *testing.T) 
 	require.Nil(t, findGrantedEvent(outboxStore))
 }
 
-// TestReleaseBotControl_All_NoOwnerBot_NoOp covers the customer's /close in a thread that has no
-// bot at all: there is nobody to announce.
+// In a thread without a bot the customer's /close announces nothing.
 func TestReleaseBotControl_All_NoOwnerBot_NoOp(t *testing.T) {
 	threadID := uuid.New()
 
@@ -1227,8 +1222,7 @@ func TestEnsureBotControl_ExistingStack_ReGrantsWithoutPush(t *testing.T) {
 	require.False(t, granted.IsResume, "a fresh restart is an initial grant, not a resume")
 }
 
-// After the customer's /close emptied the stack, the owner bot takes control
-// back even when another bot is listed first among the members.
+// After the customer's /close emptied the stack, the owner bot takes control back first.
 func TestEnsureBotControl_EmptyStack_PushesOwnerBot(t *testing.T) {
 	ownerMemberID, otherBotID := uuid.New(), uuid.New()
 	botControl := &fakeBotControlStore{}

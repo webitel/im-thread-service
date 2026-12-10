@@ -70,8 +70,7 @@ func (s *conversationStore) Get(ctx context.Context, id uuid.UUID, domainID int)
 func (s *conversationStore) LockThread(ctx context.Context, threadID uuid.UUID, domainID int, senderID uuid.UUID) (*model.ConversationThread, error) {
 	const op = "postgres.conversation_store.lock_thread"
 
-	// The owner bot's membership is read active or not, so a thread keeps its
-	// conversations after its owner bot left.
+	// The owner bot is read active or not: a thread keeps conversations after it left.
 	const query = `
 		select
 			t.id as thread_id, t.domain_id,

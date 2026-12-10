@@ -202,9 +202,8 @@ func (t *threadDialogStore) Delete(ctx context.Context, memberID uuid.UUID, leav
 		return errors.New("newMemberID cannot be nil")
 	}
 
-	// A member who already left is not removed again, so a caller that read
-	// the member before taking the thread lock fails instead of announcing a
-	// second leave.
+	// A member who already left is not removed again, so a caller that read it before
+	// the thread lock fails instead of announcing a second leave.
 	query := `UPDATE im_thread.thread_dialog
 		SET deleted_at = NOW(), leave_reason = $2
 		WHERE id = $1 AND deleted_at IS NULL`

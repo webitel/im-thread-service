@@ -10,8 +10,6 @@ import (
 
 const ConversationOpenedEvent = "im.thread.conversation.opened"
 
-// ConversationOpened announces that a customer message opened a new
-// conversation in a thread.
 type ConversationOpened struct {
 	ConversationID uuid.UUID `json:"conversation_id"`
 	ThreadID       uuid.UUID `json:"thread_id"`

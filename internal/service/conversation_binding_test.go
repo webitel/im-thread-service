@@ -62,8 +62,7 @@ func TestOpensConversation(t *testing.T) {
 	}
 }
 
-// conversationFixture is a customer thread founded by the customer and its
-// owner bot, with an agent, on the stateful conversation fake.
+// conversationFixture: a thread founded by the customer and its owner bot, with an agent.
 type conversationFixture struct {
 	convs    *fakeConversationStore
 	outbox   *fakeOutboxStore
@@ -97,8 +96,6 @@ func newConversationFixture(t *testing.T) *conversationFixture {
 	return f
 }
 
-// save stands in for a MessageStore Save*: it assigns an id and records what
-// it was asked to store.
 func (f *conversationFixture) save(_ context.Context, msg *model.Message) (*model.Message, error) {
 	saved := *msg
 	saved.ID = uuid.New()
@@ -180,9 +177,7 @@ func TestSaveInConversation_AfterClose(t *testing.T) {
 	assert.Len(t, f.openedEvents(), 2)
 }
 
-// A thread founded by people (a customer and a person, or an internal one):
-// a bot added to it later becomes its owner bot, but no conversation opens
-// there.
+// A bot added later to a thread founded by people opens no conversation.
 func TestSaveInConversation_BotAddedToCustomerPersonThread(t *testing.T) {
 	t.Parallel()
 
@@ -255,8 +250,7 @@ func TestSaveInConversation_Errors(t *testing.T) {
 	require.ErrorIs(t, err, saveErr)
 }
 
-// A failing open or a failing conversation.opened publish fails the send
-// before the message is saved.
+// A failing open or opened publish fails the send before the message is saved.
 func TestSaveInConversation_OpenFailuresFailTheSend(t *testing.T) {
 	t.Parallel()
 

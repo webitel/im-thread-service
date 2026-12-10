@@ -20,13 +20,7 @@ import (
 	"github.com/webitel/im-thread-service/internal/service/dto"
 )
 
-// Closing a conversation when the last one holding it leaves, on a real
-// Postgres (see conversation_close_integration_test.go).
-//
-//	POSTGRES_DSN=postgres://... go test -tags=integration -run 'Leave|Transfer|HandBack' ./internal/service/ -count=1 -v
-
-// agentJoins adds an agent to the thread as the contact center does and
-// returns its dialog; the agent takes the thread over from the bot.
+// agentJoins adds an agent as the contact center does; it takes over from the bot.
 func (f *closeIT) agentJoins(t *testing.T, outbox *fakeOutboxStore) uuid.UUID {
 	t.Helper()
 
@@ -42,13 +36,11 @@ func (f *closeIT) agentJoins(t *testing.T, outbox *fakeOutboxStore) uuid.UUID {
 	return dialog
 }
 
-// leave removes dialog from the thread as the contact center does at the end
-// of an attempt.
+// leave removes dialog as the contact center does when an attempt ends.
 func (f *closeIT) leave(ctx context.Context, svc *ThreadManagementService, dialog uuid.UUID) error {
 	return svc.RemoveMember(ctx, &dto.RemoveMemberRequest{TargetMemberID: dialog, SystemCall: true})
 }
 
-// flowEnded reports whether conv records that its owner flow ended.
 func (f *closeIT) flowEnded(t *testing.T, conv uuid.UUID) bool {
 	t.Helper()
 
@@ -216,8 +208,7 @@ func TestRemoveMember_LastAgentLeaves_Integration(t *testing.T) {
 	})
 }
 
-// memberRow adds the permissions and settings RemoveMember reads for a
-// dialog inserted directly.
+// memberRow adds the permissions and settings RemoveMember reads.
 func (f *closeIT) memberRow(t *testing.T, dialog uuid.UUID) {
 	t.Helper()
 
@@ -239,8 +230,7 @@ func (f *closeIT) transientTakesOver(t *testing.T) uuid.UUID {
 	return transient
 }
 
-// An agent transferring the thread to another agent keeps the conversation:
-// the new agent is in the thread before the initiator leaves.
+// A transfer keeps the conversation: the new agent joins before the initiator leaves.
 func TestTransfer_ToAnotherAgent_Integration(t *testing.T) {
 	f := newCloseIT(t)
 	ctx := t.Context()
@@ -268,8 +258,7 @@ func TestTransfer_ToAnotherAgent_Integration(t *testing.T) {
 	assert.Equal(t, ptr(string(model.ConversationCloseReasonAgentLeave)), f.closeReason(t, *conv))
 }
 
-// An agent handing the thread back to the owner bot gives the conversation to
-// an owner flow again: its end closes it, not the agent leaving.
+// A handback to the owner bot gives the conversation back to its flow.
 func TestHandBackToBot_ClearsFlowEnded_Integration(t *testing.T) {
 	f := newCloseIT(t)
 	ctx := t.Context()
@@ -297,8 +286,7 @@ func TestHandBackToBot_ClearsFlowEnded_Integration(t *testing.T) {
 	assert.Equal(t, ptr(string(model.ConversationCloseReasonFlowEnd)), f.closeReason(t, *conv))
 }
 
-// A transient bot taking the thread back does not resume the owner flow: the
-// conversation still ends when that bot completes.
+// A transient bot taking the thread back does not resume the owner flow.
 func TestHandBackToBot_TransientBot_KeepsFlowEnded_Integration(t *testing.T) {
 	f := newCloseIT(t)
 	ctx := t.Context()
@@ -326,8 +314,7 @@ func TestHandBackToBot_TransientBot_KeepsFlowEnded_Integration(t *testing.T) {
 	assert.Equal(t, ptr(string(model.ConversationCloseReasonAgentLeave)), f.closeReason(t, *conv))
 }
 
-// An agent's /close ends the conversation as the customer's does: every bot
-// stops, the agents leave, and the conversation closes with agent_leave.
+// An agent's /close ends the conversation as the customer's does.
 func TestCloseCommand_AgentEndsConversation_Integration(t *testing.T) {
 	f := newCloseIT(t)
 	ctx := t.Context()
@@ -389,8 +376,7 @@ func TestCloseCommand_AgentEndsConversation_Integration(t *testing.T) {
 	assert.Equal(t, 2, agentsLeft, "every agent left the thread")
 }
 
-// The owner flow's end and the last agent leaving lock the thread, so the
-// conversation closes once whichever comes first.
+// Complete and the last agent leaving lock the thread: the conversation closes once.
 func TestLastAgentLeave_ThreadLock_Integration(t *testing.T) {
 	t.Run("the agent leaves while the owner flow's end commits", func(t *testing.T) {
 		f := newCloseIT(t)

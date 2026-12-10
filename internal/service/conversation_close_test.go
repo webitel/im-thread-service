@@ -30,8 +30,7 @@ func (f *conversationFixture) closedEvents() []*event.ConversationClosed {
 	return out
 }
 
-// closeFixture is a conversationFixture with an open conversation and the
-// bot control stack and members the closing rules read.
+// closeFixture: an open conversation with the stack and members the closing rules read.
 type closeFixture struct {
 	*conversationFixture
 
@@ -82,7 +81,6 @@ func (f *closeFixture) member(contactID uuid.UUID, role model.ThreadRole, isBot 
 	}
 }
 
-// botOnStack puts a bot that is in the thread on the control stack at position.
 func (f *closeFixture) botOnStack(id uuid.UUID, position int) {
 	f.stack.stackResult = append(f.stack.stackResult, &model.BotControlStackEntry{MemberID: &id, Position: position})
 	f.dialogs.quickViewResult = append(f.dialogs.quickViewResult, &model.ThreadDialog{
@@ -94,8 +92,7 @@ func (f *closeFixture) botOnStack(id uuid.UUID, position int) {
 	})
 }
 
-// requireClosed asserts the conversation is closed with reason and announced
-// once; an empty reason asserts it is still open and nothing was announced.
+// requireClosed with an empty reason asserts it is open and nothing was announced.
 func (f *closeFixture) requireClosed(t *testing.T, reason model.ConversationCloseReason) {
 	t.Helper()
 
@@ -143,11 +140,9 @@ func TestEndOwnerFlow(t *testing.T) {
 		name string
 		// extraBot puts a bot besides the owner bot on the control stack.
 		extraBot bool
-		// agentJoined adds an agent who joined that long after the
-		// conversation opened; nil adds none.
+		// agentJoined: how long after the opening an agent joined; nil for none.
 		agentJoined *time.Duration
-		// botControls puts the owner bot in control, as after an agent
-		// handed the thread back.
+		// botControls: the owner bot controls, as after a handback.
 		botControls bool
 		wantClosed  bool
 	}{
@@ -214,11 +209,9 @@ func TestCompleteBotControl_Conversation(t *testing.T) {
 		// completing is the bot whose schema ended; nil is the owner bot.
 		completing *uuid.UUID
 		failed     bool
-		// names is the conversation the completion names: "open", "other"
-		// or none.
+		// names: the conversation the completion names: open, other or none.
 		names string
-		// stack is the control stack above the owner bot, bottom first;
-		// noStack leaves it empty, as after a handover to an agent.
+		// stack: above the owner bot, bottom first; noStack empties it, as after a handover.
 		stack   []uuid.UUID
 		noStack bool
 		// flowEnded marks the conversation as one whose owner flow had ended.
@@ -285,7 +278,6 @@ func TestCompleteBotControl_Conversation(t *testing.T) {
 	}
 }
 
-// goneThreadStore is a thread store whose thread no longer exists.
 type goneThreadStore struct {
 	*fakeThreadStore
 }
@@ -294,8 +286,7 @@ func (goneThreadStore) LockForUpdate(context.Context, uuid.UUID) error {
 	return errors.NotFound("thread not found")
 }
 
-// A completion from another domain or for a thread that is gone changes
-// nothing and is not an error.
+// A completion from another domain or for a gone thread is a no-op.
 func TestCompleteBotControl_ForeignDomainOrGoneThread(t *testing.T) {
 	t.Parallel()
 

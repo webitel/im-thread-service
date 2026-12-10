@@ -272,8 +272,7 @@ func (s *MessageService) SendText(ctx context.Context, in *dto.SendTextRequest) 
 	return &dto.SendTextResponse{ID: msg.ID, To: in.To}, nil
 }
 
-// runCommand runs cmd and saves its system message in one transaction, so
-// neither takes effect without the other.
+// runCommand runs cmd and saves its system message in one transaction.
 func (s *MessageService) runCommand(ctx context.Context, in *dto.SendTextRequest, cmd Command, req CommandRequest) (*dto.SendTextResponse, error) {
 	var (
 		result *CommandResult
@@ -329,8 +328,7 @@ func (s *MessageService) writeSystemMessage(ctx context.Context, msg *model.Mess
 	return saved, nil
 }
 
-// saveSystemMessage saves msg with its sent statuses and events in the
-// caller's transaction; given is as in saveInConversation.
+// saveSystemMessage runs in the caller's transaction; given is as in saveInConversation.
 func (s *MessageService) saveSystemMessage(ctx context.Context, uow store.UnitOfWork, msg *model.Message, given *givenConversation) (*model.Message, error) {
 	saved, err := saveInConversation(ctx, uow, msg, uow.Messages().SaveSystemMessage, given)
 	if err != nil {

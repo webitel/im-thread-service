@@ -34,10 +34,9 @@ var _ Outboxer = (*MessageReaction)(nil)
 type MessageReaction struct {
 	Journaled
 
-	MessageID uuid.UUID `json:"message_id"`
-	ThreadID  uuid.UUID `json:"thread_id"`
-	DomainID  int32     `json:"domain_id"`
-	// ConversationID is the conversation the message belongs to; omitted when it has none.
+	MessageID      uuid.UUID       `json:"message_id"`
+	ThreadID       uuid.UUID       `json:"thread_id"`
+	DomainID       int32           `json:"domain_id"`
 	ConversationID *uuid.UUID      `json:"conversation_id,omitempty"`
 	Reactor        *ThreadMember   `json:"reactor,omitempty"`
 	To             []*ThreadMember `json:"to,omitempty"`

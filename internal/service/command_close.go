@@ -44,10 +44,8 @@ func (c *CloseCommand) CanExecute(req CommandRequest) bool {
 	return isCustomer(req.Thread, req.Sender)
 }
 
-// isCustomer reports whether sender is the person who founded the thread
-// together with its owner bot, as ConversationThread.HasConversations and
-// SenderIsCustomer, but only while the owner bot is still in the thread: the
-// members read before the lock do not include one that left.
+// isCustomer mirrors ConversationThread.SenderIsCustomer and also requires the owner
+// bot to still be in the thread.
 func isCustomer(thread *model.Thread, sender *model.ThreadDialog) bool {
 	if thread.OwnerBotID == nil || sender == nil || sender.IsBot || sender.ThreadRole != model.RoleOwner || sender.InvitedBy != nil {
 		return false
@@ -58,10 +56,8 @@ func isCustomer(thread *model.Thread, sender *model.ThreadDialog) bool {
 	return ownerBot != nil && ownerBot.ThreadRole == model.RoleOwner
 }
 
-// Execute stops the active bot under the thread lock. In a thread with
-// conversations the /close of the customer or of an agent ends everything, as
-// in chats before conversations: it stops every bot, removes the agents and
-// closes the open conversation, which bot_stopped is then saved in.
+// In a thread with conversations, /close of the customer or an agent ends it all:
+// every bot stops, the agents leave and the conversation closes.
 func (c *CloseCommand) Execute(ctx context.Context, uow store.UnitOfWork, req CommandRequest) (*CommandResult, error) {
 	in, t := req.Message, req.Thread
 	domainID := int(in.DomainID)
@@ -127,10 +123,7 @@ func (c *CloseCommand) Execute(ctx context.Context, uow store.UnitOfWork, req Co
 	return result, nil
 }
 
-// closeReason is why the /close of the locked thread's sender ends its
-// conversation: client_leave for the customer, agent_leave for an agent. false
-// when it only stops the bot: a thread without conversations, or another
-// sender.
+// closeReason returns false when /close only stops the bot.
 func closeReason(thread *model.ConversationThread) (model.ConversationCloseReason, bool) {
 	switch {
 	case !thread.HasConversations():

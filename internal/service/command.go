@@ -16,29 +16,22 @@ const commandPrefix = "/"
 type Command interface {
 	Name() model.Command
 	CanExecute(req CommandRequest) bool
-	// Execute runs in the transaction that then saves the system message it
-	// returns, so the command's effects and its message commit together.
+	// Execute runs in the transaction that saves its system message, so both commit together.
 	Execute(ctx context.Context, uow store.UnitOfWork, req CommandRequest) (*CommandResult, error)
 }
 
-// CommandResult is what a command leaves its caller to save and deliver.
 type CommandResult struct {
-	// Message is the command's system message, saved in Conversation.
 	Message      *model.Message
 	Conversation *givenConversation
-	// Notices are system messages the command saved itself; external
-	// providers get them after the commit.
+	// Notices were saved by the command itself; providers get them after the commit.
 	Notices []*model.Message
 }
 
 type BotController interface {
-	// ReleaseBotControl stops the active bot in the caller's transaction.
 	ReleaseBotControl(ctx context.Context, uow store.UnitOfWork, req *dto.ReleaseBotControlRequest) error
 }
 
 type AgentRemover interface {
-	// RemoveAgents removes every agent from the thread in the caller's
-	// transaction and returns their leave messages.
 	RemoveAgents(ctx context.Context, uow store.UnitOfWork, req *dto.RemoveAgentsRequest) ([]*model.Message, error)
 }
 
@@ -90,8 +83,7 @@ func NewCommandDispatcher(commands []Command) *CommandDispatcher {
 	return &CommandDispatcher{commands: registry}
 }
 
-// Match returns the command a text runs and its request; false when the text
-// is no command or its sender cannot run it here, so it is sent as text.
+// Match returns false when the text is no command its sender may run here.
 func (d *CommandDispatcher) Match(thread *model.Thread, in *dto.SendTextRequest) (Command, CommandRequest, bool) {
 	if in == nil {
 		return nil, CommandRequest{}, false

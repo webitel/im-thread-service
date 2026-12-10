@@ -13,7 +13,6 @@ import (
 	"github.com/webitel/im-thread-service/internal/service/dto"
 )
 
-// flowEnds records that the owner flow of the fixture's conversation ended.
 func (f *closeFixture) flowEnds(t *testing.T) {
 	t.Helper()
 
@@ -30,10 +29,8 @@ func TestCloseAfterLeave(t *testing.T) {
 	cases := []struct {
 		name      string
 		flowEnded bool
-		// leaving is who left the thread.
-		leaving func(f *closeFixture) (uuid.UUID, bool)
-		// agentJoined keeps an agent who joined that long after the
-		// conversation opened; nil keeps none.
+		leaving   func(f *closeFixture) (uuid.UUID, bool)
+		// agentJoined: how long after the opening an agent joined; nil for none.
 		agentJoined *time.Duration
 		extraBot    bool
 		// removedBot leaves the control stack entry of a bot no longer in the thread.
@@ -125,9 +122,7 @@ func TestCloseIfFlowEnded(t *testing.T) {
 	})
 }
 
-// The thread manager closes, marks and unmarks the conversation where a
-// member or a bot leaves; the tests below fail once one of those calls is
-// gone.
+// These fail once the thread manager stops closing or marking the conversation.
 
 func TestRemoveMember_Conversation(t *testing.T) {
 	t.Parallel()
@@ -172,8 +167,7 @@ func TestRemoveMember_Conversation(t *testing.T) {
 	}
 }
 
-// The owner bot handing the thread to an agent leaves it: its flow ends in
-// the conversation, which the agent now holds.
+// The owner bot handing the thread to an agent ends its flow there.
 func TestTransfer_OwnerBotHandoff_EndsOwnerFlow(t *testing.T) {
 	t.Parallel()
 
@@ -207,16 +201,14 @@ func TestTransfer_OwnerBotHandoff_EndsOwnerFlow(t *testing.T) {
 	assert.NotNil(t, conv.FlowEndedAt, "the agent leaving closes it")
 }
 
-// Handing the thread back to the owner bot gives the conversation to an owner
-// flow again: under the thread lock the mark is cleared, so an agent leaving
-// no longer closes it. A transient bot taking the thread back keeps the mark.
+// A handback to the owner bot clears the mark under the thread lock; one to a
+// transient bot keeps it.
 func TestHandBackToBot_Conversation(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
 		name string
-		// transient hands the thread back to a transient bot on top of the
-		// control stack instead of the owner bot.
+		// transient: hand back to a transient bot on top of the stack.
 		transient bool
 		// noBot leaves the thread without a bot to hand it back to.
 		noBot      bool

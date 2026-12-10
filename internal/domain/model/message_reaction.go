@@ -58,7 +58,6 @@ type ReactionResult struct {
 	ReactedAt time.Time
 	Changed   bool
 
-	// ConversationID is the reacted message's conversation; nil when it has none.
 	ConversationID *uuid.UUID
 }
 

@@ -31,12 +31,10 @@ type retryPlan struct {
 	actor         shared.Peer
 	actorIdentity *model.ContactIdentity
 
-	// conversationID is the original's conversation, nil when it had none.
 	conversationID *uuid.UUID
 }
 
-// conversation is the original's conversation, which a retry joins whatever
-// conversation the sender would get now; nil when msg is not a retry.
+// conversation is the original's, which a retry joins; nil when msg is no retry.
 func (p *retryPlan) conversation() *givenConversation {
 	if p == nil {
 		return nil

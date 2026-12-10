@@ -28,8 +28,7 @@ type fakeThreadManager struct {
 	ensureResult       *model.Thread
 
 	removeRequests []*dto.RemoveAgentsRequest
-	// leaveMessages is what RemoveAgents returns.
-	leaveMessages []*model.Message
+	leaveMessages  []*model.Message
 }
 
 func (f *fakeThreadManager) EnsureDirectThread(_ context.Context, _ *dto.EnsureDirectThreadRequest) (*model.Thread, error) {
@@ -57,7 +56,6 @@ var (
 	_ AgentRemover  = (*fakeThreadManager)(nil)
 )
 
-// sentRecorder records the messages handed to external providers.
 type sentRecorder struct {
 	fakeProvidersAdapter
 
@@ -219,7 +217,6 @@ func TestCloseCommand_Execute_ReleasesBotAndPersistsConfirmation(t *testing.T) {
 	require.Equal(t, saved.ID, resp.ID)
 }
 
-// failingCommand is a command whose Execute fails with err.
 type failingCommand struct {
 	err error
 }
@@ -232,8 +229,7 @@ func (c failingCommand) Execute(context.Context, store.UnitOfWork, CommandReques
 	return nil, c.err
 }
 
-// A failed command saves and sends nothing; its caller gets a missing thread
-// or a bad request as it is, and anything else as an internal error.
+// A failed command saves and sends nothing; unexpected errors become Internal.
 func TestRunCommand_Failure(t *testing.T) {
 	t.Parallel()
 
@@ -275,15 +271,13 @@ func TestRunCommand_Failure(t *testing.T) {
 	}
 }
 
-// The /close of the customer or of an agent ends the conversation for
-// everyone; in a thread without conversations it only stops the bot.
+// /close of the customer or an agent ends the conversation; elsewhere it only stops the bot.
 func TestCloseCommand_Execute_ByWhoSendsIt(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
 		name string
-		// sender picks who sends /close; ownerBotAddedLater makes the thread
-		// one founded by people.
+		// ownerBotAddedLater makes the thread one founded by people.
 		sender             func(f *conversationFixture) uuid.UUID
 		ownerBotAddedLater bool
 		// want is the close reason; empty when the conversation stays open.
@@ -367,8 +361,7 @@ func TestCloseCommand_Execute_ByWhoSendsIt(t *testing.T) {
 	}
 }
 
-// The customer's /close after the conversation closed still stops every bot
-// and removes the agents; there is nothing left to close.
+// The customer's /close after the conversation closed still stops bots and removes agents.
 func TestCloseCommand_Execute_CustomerWithoutOpenConversation(t *testing.T) {
 	t.Parallel()
 
