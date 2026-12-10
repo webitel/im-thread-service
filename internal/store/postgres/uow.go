@@ -35,6 +35,7 @@ type unitOfWork struct {
 	referenceStore                  store.ReferenceStore
 	contactCandidateStore           store.ContactCandidateStore
 	conversationStore               store.ConversationStore
+	threadMergeStore                store.ThreadMergeStore
 }
 
 // NewPgxUnitOfWork returns a new unit of work, given a pgx pool.
@@ -256,4 +257,12 @@ func (u *unitOfWork) Conversations() store.ConversationStore {
 	}
 
 	return u.conversationStore
+}
+
+func (u *unitOfWork) ThreadMerges() store.ThreadMergeStore {
+	if u.threadMergeStore == nil {
+		u.threadMergeStore = NewThreadMergeStore(u.querier)
+	}
+
+	return u.threadMergeStore
 }

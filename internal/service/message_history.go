@@ -76,7 +76,7 @@ func (s *MessageHistoryService) Search(ctx context.Context, hmiDTO *dto.HistoryM
 	}
 
 	query := queryobject.NewMessageHistoryQuery().
-		WithFields(hmiDTO.Fields).
+		WithFields(withThreadIDField(hmiDTO.Fields, hmiDTO.ThreadIDs)).
 		WithCursor(hmiDTO.Cursor).
 		WithDomainIDsFilter(hmiDTO.DomainID).
 		WithIDsFilter(hmiDTO.IDs...).
@@ -96,6 +96,8 @@ func (s *MessageHistoryService) Search(ctx context.Context, hmiDTO *dto.HistoryM
 		return nil, queryobject.PageInfo[queryobject.MessageHistoryCursor]{}, err
 	}
 
+	markOriginThreads(historyMessages, hmiDTO.ThreadIDs)
+
 	pageInfo, err := query.BuildPageInfo(&historyMessages, func(m *model.Message) (queryobject.MessageHistoryCursor, error) {
 		return queryobject.MessageHistoryCursor{
 			ID: m.ID,
@@ -106,6 +108,34 @@ func (s *MessageHistoryService) Search(ctx context.Context, hmiDTO *dto.HistoryM
 	}
 
 	return historyMessages, pageInfo, nil
+}
+
+// withThreadIDField makes sure thread_id is read when the history is scoped
+// to threads: it tells a message of an absorbed thread (see markOriginThreads).
+func withThreadIDField(fields []string, threadIDs []uuid.UUID) []string {
+	if len(fields) == 0 || len(threadIDs) == 0 || slices.Contains(fields, "thread_id") {
+		return fields
+	}
+
+	return append(slices.Clone(fields), "thread_id")
+}
+
+// markOriginThreads sets OriginThreadID on the messages that come from a
+// thread absorbed into a requested one by a contact merge (the thread filter
+// follows thread_merge): they keep their own thread_id and seq.
+func markOriginThreads(messages []*model.Message, requested []uuid.UUID) {
+	if len(requested) == 0 {
+		return
+	}
+
+	for _, m := range messages {
+		if m == nil || m.ThreadID == uuid.Nil || slices.Contains(requested, m.ThreadID) {
+			continue
+		}
+
+		origin := m.ThreadID
+		m.OriginThreadID = &origin
+	}
 }
 
 func (s *MessageHistoryService) SearchMessages(ctx context.Context, req *dto.SearchMessagesInputDTO) (model.MessageSlice, queryobject.PageInfo[queryobject.MessageHistoryCursor], error) {
@@ -128,7 +158,7 @@ func (s *MessageHistoryService) SearchMessages(ctx context.Context, req *dto.Sea
 	}
 
 	query := queryobject.NewMessageSearchQuery().
-		WithFields(req.Fields).
+		WithFields(withThreadIDField(req.Fields, req.ThreadIDs)).
 		WithTermFilter(term).
 		WithDomainIDFilter(req.DomainID).
 		WithThreadIDsFilter(req.ThreadIDs...).
@@ -143,6 +173,8 @@ func (s *MessageHistoryService) SearchMessages(ctx context.Context, req *dto.Sea
 	if err != nil {
 		return nil, empty, err
 	}
+
+	markOriginThreads(messages, req.ThreadIDs)
 
 	pageInfo, err := query.BuildPageInfo(&messages, func(m *model.Message) (queryobject.MessageHistoryCursor, error) {
 		return queryobject.MessageHistoryCursor{

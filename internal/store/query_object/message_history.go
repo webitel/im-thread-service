@@ -159,9 +159,11 @@ func (q *MessageHistoryQuery) WithIDsFilter(ids ...uuid.UUID) *MessageHistoryQue
 	return q
 }
 
+// WithThreadIDsFilter matches the threads and, recursively, the threads
+// absorbed into them by a contact merge (see mergedThreadIDsFilter).
 func (q *MessageHistoryQuery) WithThreadIDsFilter(threadIDs ...uuid.UUID) *MessageHistoryQuery {
 	if len(threadIDs) != 0 {
-		q.base = q.base.Where(sq.Eq{"thread_id": threadIDs})
+		q.base = q.base.Where(mergedThreadIDsFilter("thread_id", threadIDs))
 	}
 
 	return q

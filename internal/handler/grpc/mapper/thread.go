@@ -590,3 +590,52 @@ func MapFlushVariablesRequestToCommand(req *impb.FlushVariablesRequest) (*model.
 		Keys:     req.GetKeys(),
 	}, nil
 }
+
+func (s *ThreadInConverter) ConvertMergeContactThreadsRequest(in *impb.MergeContactThreadsRequest) (*dto.MergeContactThreadsRequest, error) {
+	const errID = "grpc.thread.merge_contact_threads"
+
+	sourceID, err := uuid.Parse(in.GetSourceContactId())
+	if err != nil {
+		return nil, errors.InvalidArgument("invalid source_contact_id", errors.WithCause(err), errors.WithID(errID))
+	}
+
+	targetID, err := uuid.Parse(in.GetTargetContactId())
+	if err != nil {
+		return nil, errors.InvalidArgument("invalid target_contact_id", errors.WithCause(err), errors.WithID(errID))
+	}
+
+	return &dto.MergeContactThreadsRequest{
+		DomainID:        int(in.GetDomainId()),
+		SourceContactID: sourceID,
+		TargetContactID: targetID,
+		SourceSub:       in.GetSourceSub(),
+		SourceIss:       in.GetSourceIss(),
+		TargetSub:       in.GetTargetSub(),
+		TargetIss:       in.GetTargetIss(),
+		TargetName:      in.GetTargetName(),
+		AppID:           in.GetAppId(),
+	}, nil
+}
+
+func (s *ThreadOutConverter) ConvertMergeContactThreadsResponse(results []*model.ThreadMergeResult) *impb.MergeContactThreadsResponse {
+	out := &impb.MergeContactThreadsResponse{Results: make([]*impb.ThreadMergeResult, 0, len(results))}
+
+	for _, r := range results {
+		if r == nil {
+			continue
+		}
+
+		absorbed := make([]string, 0, len(r.AbsorbedThreadIDs))
+		for _, id := range r.AbsorbedThreadIDs {
+			absorbed = append(absorbed, id.String())
+		}
+
+		out.Results = append(out.Results, &impb.ThreadMergeResult{
+			SurvivorThreadId:  r.SurvivorThreadID.String(),
+			AbsorbedThreadIds: absorbed,
+			AlreadyDone:       r.AlreadyDone,
+		})
+	}
+
+	return out
+}

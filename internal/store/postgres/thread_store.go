@@ -367,6 +367,21 @@ func prepareResolveThreadQuery(q model.ResolveThreadQuery) (string, pgx.NamedArg
 					  and td_check.deleted_at is null
 					  and (@FromVia::text is null or td_check.via = @FromVia::text)
 				)
+				-- A thread absorbed by a contact merge is read-only: its remaining
+				-- members (bot, operator) must not write into it after the merge.
+				and not exists (
+					select 1 from im_thread.thread_merge tm
+					where tm.absorbed_thread_id = t.id
+				)
+			-- Deterministic when the peers share several threads (e.g. after a
+			-- contact merge): the one with an open conversation, then the newest.
+			order by
+				exists (
+					select 1 from im_thread.conversation c
+					where c.thread_id = t.id and c.closed_at is null
+				) desc,
+				t.updated_at desc,
+				t.id desc
 			limit 1;
 	`
 

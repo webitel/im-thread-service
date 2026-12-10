@@ -86,6 +86,10 @@ type Message struct {
 	// RetryOf is the sender's failed message this one replaces (Send* retry_of).
 	RetryOf *uuid.UUID `json:"retry_of,omitempty" db:"-"`
 
+	// OriginThreadID is set by history reads on a message of a thread absorbed
+	// into the requested one by a contact merge: the thread it was posted in.
+	OriginThreadID *uuid.UUID `json:"origin_thread_id,omitempty" db:"-"`
+
 	ReplyToExternalID string          `json:"reply_to_external_id,omitempty" db:"-"`
 	ThreadID          uuid.UUID       `json:"thread_id" db:"thread_id"`
 	DomainID          int32           `json:"domain_id" db:"domain_id"`

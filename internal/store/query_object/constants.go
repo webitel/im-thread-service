@@ -14,6 +14,7 @@ const (
 	ContactTable        string = "im_contact.contact"
 	MessageErrorsTable  string = "im_message.message_errors"
 	MessageRetriesTable string = "im_message.message_retries"
+	ThreadMergeTable    string = "im_thread.thread_merge"
 )
 
 // Default values

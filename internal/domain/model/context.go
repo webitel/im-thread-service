@@ -10,6 +10,16 @@ func WithJWTPayload(ctx context.Context, payload string) context.Context {
 	return context.WithValue(ctx, JwtContextKey, payload)
 }
 
+// WithoutJWTPayload hides an end-user JWT payload set on ctx, so work done on
+// behalf of the service (e.g. a contact merge) does not propagate it.
+func WithoutJWTPayload(ctx context.Context) context.Context {
+	if _, ok := TryGetPayloadFromContext(ctx); !ok {
+		return ctx
+	}
+
+	return context.WithValue(ctx, JwtContextKey, nil)
+}
+
 func TryGetPayloadFromContext(ctx context.Context) (string, bool) {
 	payload, ok := ctx.Value(JwtContextKey).(string)
 

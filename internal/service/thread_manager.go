@@ -32,6 +32,15 @@ func errThreadNotReadable(id string) error {
 const (
 	memberTransferedSystemMessageType = "transferred"
 	memberTransferedLeaveReason       = "transferred"
+
+	// identityLinkedSystemMessageType is written in the survivor thread when a
+	// guest's membership is handed over to the authenticated contact it was
+	// linked to (MergeContactThreads). Deliberately not member_removed or
+	// transferred: call_center cancels the client session on those.
+	identityLinkedSystemMessageType = "identity_linked"
+	// threadMergedSystemMessageType is written in a thread absorbed into the
+	// survivor; metadata carries survivor_thread_id.
+	threadMergedSystemMessageType = "thread_merged"
 )
 
 type (
@@ -1450,56 +1459,63 @@ func (t *ThreadManagementService) ReleaseBotControl(ctx context.Context, req *dt
 	}
 
 	return t.uow.WithinTransaction(ctx, func(ctx context.Context, uow store.UnitOfWork) error {
-		stack, err := uow.BotControl().GetStack(ctx, req.ThreadID)
+		return t.releaseBotControlTx(ctx, uow, req)
+	})
+}
+
+// releaseBotControlTx pops the active bot (reason client_leave) inside the
+// caller's transaction and publishes bot.control.released, plus a grant to
+// the bot below it when there is one.
+func (t *ThreadManagementService) releaseBotControlTx(ctx context.Context, uow store.UnitOfWork, req *dto.ReleaseBotControlRequest) error {
+	stack, err := uow.BotControl().GetStack(ctx, req.ThreadID)
+	if err != nil {
+		return err
+	}
+
+	if len(stack) == 0 || stack[len(stack)-1].MemberID == nil {
+		releasedMemberID, err := uow.BotControl().ClearController(ctx, req.ThreadID)
 		if err != nil {
 			return err
 		}
 
-		if len(stack) == 0 || stack[len(stack)-1].MemberID == nil {
-			releasedMemberID, err := uow.BotControl().ClearController(ctx, req.ThreadID)
-			if err != nil {
-				return err
-			}
-
-			if releasedMemberID == nil {
-				return nil
-			}
-
-			return t.publishBotControlReleased(ctx, uow, req.ThreadID, *releasedMemberID, uuid.Nil, 0, req.DomainID, nil, model.BotControlReasonClientLeave)
-		}
-
-		active := stack[len(stack)-1]
-		activeMemberID := *active.MemberID
-		activePosition := active.Position
-
-		var triggeredBy *uuid.UUID
-		if req.InitiatorMemberID != uuid.Nil {
-			triggeredBy = &req.InitiatorMemberID
-		}
-
-		newTop, err := uow.BotControl().Pop(ctx, req.ThreadID, activeMemberID, model.BotControlReasonClientLeave, triggeredBy)
-		if err != nil {
-			return err
-		}
-
-		var nextMemberID *uuid.UUID
-		if newTop != nil {
-			nextMemberID = newTop.MemberID
-		}
-
-		if err = t.publishBotControlReleased(ctx, uow, req.ThreadID, activeMemberID, active.ContactID, activePosition, req.DomainID, nextMemberID, model.BotControlReasonClientLeave); err != nil {
-			return err
-		}
-
-		if newTop == nil || newTop.MemberID == nil {
+		if releasedMemberID == nil {
 			return nil
 		}
 
-		return t.publishBotControlGranted(ctx, uow, botControlStackEntryToDialog(newTop), &model.BotControlStackEntry{
-			MemberID: &activeMemberID,
-			Position: activePosition,
-		}, newTop.Position, model.BotControlReasonClientLeave, true)
-	})
+		return t.publishBotControlReleased(ctx, uow, req.ThreadID, *releasedMemberID, uuid.Nil, 0, req.DomainID, nil, model.BotControlReasonClientLeave)
+	}
+
+	active := stack[len(stack)-1]
+	activeMemberID := *active.MemberID
+	activePosition := active.Position
+
+	var triggeredBy *uuid.UUID
+	if req.InitiatorMemberID != uuid.Nil {
+		triggeredBy = &req.InitiatorMemberID
+	}
+
+	newTop, err := uow.BotControl().Pop(ctx, req.ThreadID, activeMemberID, model.BotControlReasonClientLeave, triggeredBy)
+	if err != nil {
+		return err
+	}
+
+	var nextMemberID *uuid.UUID
+	if newTop != nil {
+		nextMemberID = newTop.MemberID
+	}
+
+	if err = t.publishBotControlReleased(ctx, uow, req.ThreadID, activeMemberID, active.ContactID, activePosition, req.DomainID, nextMemberID, model.BotControlReasonClientLeave); err != nil {
+		return err
+	}
+
+	if newTop == nil || newTop.MemberID == nil {
+		return nil
+	}
+
+	return t.publishBotControlGranted(ctx, uow, botControlStackEntryToDialog(newTop), &model.BotControlStackEntry{
+		MemberID: &activeMemberID,
+		Position: activePosition,
+	}, newTop.Position, model.BotControlReasonClientLeave, true)
 }
 
 // HandBackToBot gives the conversation to the thread's bot; the operator stays in the thread.

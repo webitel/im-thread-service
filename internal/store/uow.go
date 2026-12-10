@@ -22,4 +22,5 @@ type UnitOfWork interface {
 	References() ReferenceStore
 	ContactCandidates() ContactCandidateStore
 	Conversations() ConversationStore
+	ThreadMerges() ThreadMergeStore
 }

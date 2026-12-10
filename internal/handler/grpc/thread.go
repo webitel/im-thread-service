@@ -31,6 +31,7 @@ type ThreadManagementService interface {
 	HandBackToBot(context.Context, *dto.HandBackToBotRequest) error
 	TakeOverFromBot(context.Context, *dto.TakeOverFromBotRequest) error
 	SetCRMContact(context.Context, *dto.SetCRMContactRequest) error
+	MergeContactThreads(context.Context, *dto.MergeContactThreadsRequest) ([]*model.ThreadMergeResult, error)
 }
 
 type ThreadVariablesOperator interface {
@@ -193,6 +194,30 @@ func (ts *ThreadManagementServer) Transfer(ctx context.Context, req *impb.Transf
 	return &impb.TransferResponse{Member: &impb.ThreadMember{
 		Id: newMember.String(),
 	}}, nil
+}
+
+// MergeContactThreads implements [thread.ThreadManagementServer]. It is meant
+// for service-to-service use only (step 2 of the gateway's Account.LinkIdentity
+// orchestration) and is not exposed by the gateway's public API. This server
+// does no per-call authorization: like every internal RPC here, it trusts the
+// network it listens on, and client certificates are verified only when the
+// deployment enables service.conn.verify_certs (mTLS); otherwise any caller
+// that reaches the port can invoke it. The end-user JWT payload the gateway
+// propagates (x-jwt-payload) is accepted but dropped, so nothing the merge
+// writes or publishes carries it. Safe to retry: an already merged thread
+// comes back already_done.
+func (ts *ThreadManagementServer) MergeContactThreads(ctx context.Context, req *impb.MergeContactThreadsRequest) (*impb.MergeContactThreadsResponse, error) {
+	in, err := ts.inMapper.ConvertMergeContactThreadsRequest(req)
+	if err != nil {
+		return nil, err
+	}
+
+	results, err := ts.threadManager.MergeContactThreads(model.WithoutJWTPayload(ctx), in)
+	if err != nil {
+		return nil, err
+	}
+
+	return ts.outMapper.ConvertMergeContactThreadsResponse(results), nil
 }
 
 func (ts *ThreadManagementServer) SearchLeft(ctx context.Context, req *impb.SearchLeftRequest) (*impb.SearchLeftResponse, error) {
