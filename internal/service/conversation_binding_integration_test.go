@@ -22,18 +22,11 @@ import (
 	"github.com/webitel/im-thread-service/internal/store/postgres"
 )
 
-// Two customer messages written at the same time open one conversation, on a
-// real Postgres. The rows are committed (each transaction must see the
-// other's) and deleted at the end; all data is synthetic and outbox events are
-// recorded in memory instead of being written for the relay.
-//
-//	POSTGRES_DSN=postgres://... go test -tags=integration -run ConcurrentCustomerMessages ./internal/service/ -count=1 -v
+// Rows are committed (the transactions must see each other's) and deleted at the end.
 
 const itConversationDomainID = 2147480002
 
-// recordingOutboxUoW is the real unit of work with the outbox kept in memory.
-// hold, when set, runs before a transaction commits, while it still holds its
-// locks.
+// recordingOutboxUoW keeps the outbox in memory; hold runs before commit, locks held.
 type recordingOutboxUoW struct {
 	store.UnitOfWork
 
@@ -77,8 +70,7 @@ func TestSaveInConversation_ConcurrentCustomerMessages_Integration(t *testing.T)
 		args []any
 	}{
 		{`insert into im_thread.thread (id, domain_id, kind) values ($1, $2, 0)`, []any{threadID, itConversationDomainID}},
-		// The customer and the bot founded the thread. The customer carries no
-		// provider gate, like an application client.
+		// The customer carries no provider gate, like an application client.
 		{`insert into im_thread.thread_dialog (id, domain_id, thread_id, member_id, thread_role) values ($1, $2, $3, $4, $5)`, []any{customerDialog, itConversationDomainID, threadID, customer, int(model.RoleOwner)}},
 		{`insert into im_thread.thread_dialog (id, domain_id, thread_id, member_id, thread_role, is_bot) values ($1, $2, $3, $4, $5, true)`, []any{botDialog, itConversationDomainID, threadID, bot, int(model.RoleOwner)}},
 		{`update im_thread.thread set owner_bot_id = $1 where id = $2`, []any{botDialog, threadID}},
@@ -133,8 +125,7 @@ func TestSaveInConversation_ConcurrentCustomerMessages_Integration(t *testing.T)
 	outboxA, outboxB := &fakeOutboxStore{}, &fakeOutboxStore{}
 	savedA, release := make(chan struct{}), make(chan struct{})
 
-	// A failed assertion must not leave A holding the thread lock: cleanup
-	// deletes the thread and would wait for it.
+	// Release A on failure: cleanup deletes the thread and would wait for its lock.
 	var releaseOnce sync.Once
 	releaseA := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(releaseA)
