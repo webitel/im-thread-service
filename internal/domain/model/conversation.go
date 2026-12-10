@@ -31,6 +31,9 @@ type Conversation struct {
 	CreatedAt   time.Time                `json:"created_at" db:"created_at"`
 	ClosedAt    *time.Time               `json:"closed_at" db:"closed_at"`
 	CloseReason *ConversationCloseReason `json:"close_reason" db:"close_reason"`
+	// FlowEndedAt is when the owner flow ended while an agent or a transient
+	// bot still held the open conversation; the last of them leaving closes it.
+	FlowEndedAt *time.Time `json:"flow_ended_at" db:"flow_ended_at"`
 }
 
 // IsOpen reports whether the conversation has not been closed yet.
@@ -67,4 +70,10 @@ func (t *ConversationThread) HasConversations() bool {
 // founder of the thread, added by nobody.
 func (t *ConversationThread) SenderIsCustomer() bool {
 	return t.SenderRole != nil && !t.SenderIsBot && *t.SenderRole == RoleOwner && t.SenderInvitedBy == nil
+}
+
+// SenderIsAgent reports whether the sender is an agent: a person in the
+// thread other than its founders.
+func (t *ConversationThread) SenderIsAgent() bool {
+	return t.SenderRole != nil && IsAgent(t.SenderIsBot, *t.SenderRole)
 }

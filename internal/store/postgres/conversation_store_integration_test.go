@@ -381,3 +381,50 @@ func TestBeginConversation_UnknownThreadOrDomain_Integration(t *testing.T) {
 	_, err = f.s.BeginConversation(f.ctx, f.th.id, f.owner, uuid.Nil, f.domainID-1)
 	require.ErrorIs(t, err, store.ErrBeginConversationNil, "another domain")
 }
+
+func TestConversationStore_FlowEnded_Integration(t *testing.T) {
+	tx := rolledBackTx(t)
+	ctx := t.Context()
+	th := newITThread(t, tx, uuid.New())
+	s := NewConversationStore(tx)
+	domainID := int(itDomainID)
+
+	conv, err := s.Open(ctx, &model.Conversation{ThreadID: th.id, DomainID: domainID})
+	require.NoError(t, err)
+	assert.Nil(t, conv.FlowEndedAt)
+
+	require.NoError(t, s.MarkFlowEnded(ctx, conv.ID, domainID-1))
+	open, err := s.FindOpen(ctx, th.id, domainID)
+	require.NoError(t, err)
+	assert.Nil(t, open.FlowEndedAt, "another domain cannot mark it")
+
+	require.NoError(t, s.MarkFlowEnded(ctx, conv.ID, domainID))
+	open, err = s.FindOpen(ctx, th.id, domainID)
+	require.NoError(t, err)
+	require.NotNil(t, open.FlowEndedAt)
+
+	require.NoError(t, s.MarkFlowEnded(ctx, conv.ID, domainID))
+	again, err := s.FindOpen(ctx, th.id, domainID)
+	require.NoError(t, err)
+	assert.Equal(t, open.FlowEndedAt, again.FlowEndedAt, "marking again keeps when the flow ended")
+
+	require.NoError(t, s.ClearFlowEnded(ctx, th.id, domainID-1))
+	again, err = s.FindOpen(ctx, th.id, domainID)
+	require.NoError(t, err)
+	assert.NotNil(t, again.FlowEndedAt, "another domain cannot clear it")
+
+	require.NoError(t, s.ClearFlowEnded(ctx, th.id, domainID))
+	again, err = s.FindOpen(ctx, th.id, domainID)
+	require.NoError(t, err)
+	assert.Nil(t, again.FlowEndedAt)
+
+	require.NoError(t, s.MarkFlowEnded(ctx, conv.ID, domainID))
+	closed, err := s.Close(ctx, conv.ID, domainID, model.ConversationCloseReasonAgentLeave)
+	require.NoError(t, err)
+	require.NotNil(t, closed.FlowEndedAt)
+
+	require.NoError(t, s.ClearFlowEnded(ctx, th.id, domainID))
+	got, err := s.Get(ctx, conv.ID, domainID)
+	require.NoError(t, err)
+	assert.NotNil(t, got.FlowEndedAt, "a closed conversation keeps its mark")
+}

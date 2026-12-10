@@ -334,6 +334,13 @@ type ConversationStore interface {
 	Close(ctx context.Context, id uuid.UUID, domainID int, reason model.ConversationCloseReason) (*model.Conversation, error)
 
 	BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error)
+
+	// MarkFlowEnded records that the owner flow of open conversation id
+	// ended while someone still held it; a closed one is left as it is.
+	MarkFlowEnded(ctx context.Context, id uuid.UUID, domainID int) error
+	// ClearFlowEnded clears the mark on the thread's open conversation: an
+	// owner flow may run in it again.
+	ClearFlowEnded(ctx context.Context, threadID uuid.UUID, domainID int) error
 }
 
 // ContactCandidateStore keeps the CRM contacts identified for a thread.
