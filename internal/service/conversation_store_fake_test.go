@@ -68,7 +68,7 @@ func (f *fakeConversationStore) Open(_ context.Context, conv *model.Conversation
 	}
 
 	opened.CreatedAt = f.now()
-	opened.ClosedAt, opened.CloseReason = nil, nil
+	opened.ClosedAt, opened.CloseReason, opened.FlowEndedAt = nil, nil, nil
 
 	f.conv[opened.ID] = &opened
 	out := opened
@@ -119,6 +119,31 @@ func (f *fakeConversationStore) Close(_ context.Context, id uuid.UUID, domainID 
 	out := *c
 
 	return &out, nil
+}
+
+func (f *fakeConversationStore) MarkFlowEnded(_ context.Context, id uuid.UUID, domainID int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if c, ok := f.conv[id]; ok && c.DomainID == domainID && c.IsOpen() && c.FlowEndedAt == nil {
+		now := f.now()
+		c.FlowEndedAt = &now
+	}
+
+	return nil
+}
+
+func (f *fakeConversationStore) ClearFlowEnded(_ context.Context, threadID uuid.UUID, domainID int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	for _, c := range f.conv {
+		if c.ThreadID == threadID && c.DomainID == domainID && c.IsOpen() {
+			c.FlowEndedAt = nil
+		}
+	}
+
+	return nil
 }
 
 // addThread registers a thread founded by its owner bot, or one without an
@@ -217,4 +242,12 @@ func (noConversationStore) Get(context.Context, uuid.UUID, int) (*model.Conversa
 
 func (noConversationStore) Close(context.Context, uuid.UUID, int, model.ConversationCloseReason) (*model.Conversation, error) {
 	return nil, store.ErrConversationNotFound
+}
+
+func (noConversationStore) MarkFlowEnded(context.Context, uuid.UUID, int) error {
+	return nil
+}
+
+func (noConversationStore) ClearFlowEnded(context.Context, uuid.UUID, int) error {
+	return nil
 }

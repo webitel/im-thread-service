@@ -13,7 +13,7 @@ import (
 	"github.com/webitel/im-thread-service/internal/store"
 )
 
-const conversationColumns = "id, domain_id, thread_id, created_at, closed_at, close_reason"
+const conversationColumns = "id, domain_id, thread_id, created_at, closed_at, close_reason, flow_ended_at"
 
 type conversationStore struct {
 	db Querier
@@ -129,6 +129,32 @@ func (s *conversationStore) Close(ctx context.Context, id uuid.UUID, domainID in
 		"DomainID": domainID,
 		"Reason":   string(reason),
 	})
+}
+
+func (s *conversationStore) MarkFlowEnded(ctx context.Context, id uuid.UUID, domainID int) error {
+	const query = `
+		update im_thread.conversation
+		set flow_ended_at = coalesce(flow_ended_at, now())
+		where id = @ID and domain_id = @DomainID and closed_at is null`
+
+	return s.exec(ctx, "postgres.conversation_store.mark_flow_ended", query, pgx.NamedArgs{"ID": id, "DomainID": domainID})
+}
+
+func (s *conversationStore) ClearFlowEnded(ctx context.Context, threadID uuid.UUID, domainID int) error {
+	const query = `
+		update im_thread.conversation
+		set flow_ended_at = null
+		where thread_id = @ThreadID and domain_id = @DomainID and closed_at is null and flow_ended_at is not null`
+
+	return s.exec(ctx, "postgres.conversation_store.clear_flow_ended", query, pgx.NamedArgs{"ThreadID": threadID, "DomainID": domainID})
+}
+
+func (s *conversationStore) exec(ctx context.Context, op, query string, args pgx.NamedArgs) error {
+	if _, err := s.db.Exec(ctx, query, args); err != nil {
+		return werrors.Internal("updating conversation", werrors.WithCause(err), werrors.WithID(op))
+	}
+
+	return nil
 }
 
 func (s *conversationStore) queryOne(ctx context.Context, op, query string, args pgx.NamedArgs) (*model.Conversation, error) {

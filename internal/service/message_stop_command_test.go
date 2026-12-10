@@ -275,8 +275,8 @@ func TestRunCommand_Failure(t *testing.T) {
 	}
 }
 
-// The customer's /close ends the conversation for everyone; anyone else only
-// stops the bot.
+// The /close of the customer or of an agent ends the conversation for
+// everyone; in a thread without conversations it only stops the bot.
 func TestCloseCommand_Execute_ByWhoSendsIt(t *testing.T) {
 	t.Parallel()
 
@@ -286,11 +286,13 @@ func TestCloseCommand_Execute_ByWhoSendsIt(t *testing.T) {
 		// one founded by people.
 		sender             func(f *conversationFixture) uuid.UUID
 		ownerBotAddedLater bool
-		wantClosed         bool
+		// want is the close reason; empty when the conversation stays open.
+		want model.ConversationCloseReason
 	}{
-		{name: "customer", sender: func(f *conversationFixture) uuid.UUID { return f.customer }, wantClosed: true},
-		{name: "agent", sender: func(f *conversationFixture) uuid.UUID { return f.agent }},
+		{name: "customer", sender: func(f *conversationFixture) uuid.UUID { return f.customer }, want: model.ConversationCloseReasonClientLeave},
+		{name: "agent", sender: func(f *conversationFixture) uuid.UUID { return f.agent }, want: model.ConversationCloseReasonAgentLeave},
 		{name: "founder of a thread founded by people", sender: func(f *conversationFixture) uuid.UUID { return f.customer }, ownerBotAddedLater: true},
+		{name: "agent of a thread founded by people", sender: func(f *conversationFixture) uuid.UUID { return f.agent }, ownerBotAddedLater: true},
 	}
 
 	for _, tc := range cases {
@@ -322,7 +324,7 @@ func TestCloseCommand_Execute_ByWhoSendsIt(t *testing.T) {
 			require.NoError(t, err)
 
 			require.Equal(t, 1, threader.releaseCalls, "the bot is stopped for any sender")
-			assert.Equal(t, tc.wantClosed, threader.lastReleaseRequest.All, "only the customer's /close stops every bot")
+			assert.Equal(t, tc.want != "", threader.lastReleaseRequest.All, "ending the conversation stops every bot")
 
 			saved := messageStore.lastSavedSystemMessage
 			require.NotNil(t, saved)
@@ -331,7 +333,7 @@ func TestCloseCommand_Execute_ByWhoSendsIt(t *testing.T) {
 			conv, err := f.convs.Get(t.Context(), *open, 1)
 			require.NoError(t, err)
 
-			if !tc.wantClosed {
+			if tc.want == "" {
 				assert.True(t, conv.IsOpen())
 				assert.Empty(t, threader.removeRequests)
 				assert.Empty(t, f.closedEvents())
@@ -341,14 +343,14 @@ func TestCloseCommand_Execute_ByWhoSendsIt(t *testing.T) {
 			}
 
 			require.NotNil(t, conv.CloseReason)
-			assert.Equal(t, model.ConversationCloseReasonClientLeave, *conv.CloseReason)
+			assert.Equal(t, tc.want, *conv.CloseReason)
 
 			require.Len(t, threader.removeRequests, 1)
 			assert.Equal(t, dto.RemoveAgentsRequest{
 				ThreadID:           f.threadID,
 				DomainID:           1,
 				InitiatorContactID: from,
-				Reason:             string(model.ConversationCloseReasonClientLeave),
+				Reason:             string(tc.want),
 			}, *threader.removeRequests[0])
 			assert.Equal(t, []*model.Message{leave}, providers.sent, "the agents' leave messages reach external providers")
 
@@ -358,7 +360,7 @@ func TestCloseCommand_Execute_ByWhoSendsIt(t *testing.T) {
 				ConversationID: *open,
 				ThreadID:       f.threadID,
 				DomainID:       1,
-				Reason:         string(model.ConversationCloseReasonClientLeave),
+				Reason:         string(tc.want),
 				OccurredAt:     *conv.ClosedAt,
 			}, *closed[0])
 		})
