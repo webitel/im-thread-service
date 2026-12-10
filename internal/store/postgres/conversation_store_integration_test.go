@@ -16,10 +16,7 @@ import (
 	"github.com/webitel/im-thread-service/internal/store"
 )
 
-// Integration tests for the conversation store against the real im_* schema,
-// in one transaction that is always rolled back; all data is synthetic.
-//
-//	POSTGRES_DSN=postgres://... go test -tags=integration -run Conversation ./internal/store/postgres/ -count=1 -v
+// Runs in one transaction that is always rolled back.
 
 func TestConversationStore_Lifecycle_Integration(t *testing.T) {
 	tx := rolledBackTx(t)

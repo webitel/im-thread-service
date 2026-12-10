@@ -10,8 +10,6 @@ import (
 
 const ConversationClosedEvent = "im.thread.conversation.closed"
 
-// ConversationClosed announces that a conversation ended; Reason is its
-// close reason.
 type ConversationClosed struct {
 	ConversationID uuid.UUID `json:"conversation_id"`
 	ThreadID       uuid.UUID `json:"thread_id"`

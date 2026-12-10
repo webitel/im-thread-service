@@ -751,8 +751,7 @@ func (t *ThreadManagementService) Transfer(ctx context.Context, req *dto.Transfe
 			}
 		}
 
-		// The initiator left; the member it transferred to joined first and
-		// holds the conversation, so it closes only when that one does not.
+		// The new member joined first, so it holds the conversation.
 		if err = closeAfterLeave(ctx, uow, req.ThreadID, newMember.DomainID, initiator.ID, initiator.IsBot); err != nil {
 			return err
 		}
@@ -1339,7 +1338,6 @@ func (t *ThreadManagementService) verifyRemoveMemberInitiatorPermissions(initiat
 // CompleteBotControl is called by flow_manager when a bot schema finishes execution.
 // It pops the bot from the control stack and returns control to the previous controller.
 // Unlike RemoveMember, this is a voluntary release — reason logged as "completed".
-// The owner bot stays on the stack: its schema end only ends the conversation.
 func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *dto.CompleteBotControlRequest) error {
 	if req == nil {
 		return errors.InvalidArgument("request cannot be nil", errors.WithID("service.thread_manager.complete_bot_control"))
@@ -1375,11 +1373,8 @@ func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *d
 		}
 
 		if thread.OwnerBotID != nil && *thread.OwnerBotID == req.MemberID {
-			// The owner bot is the permanent controller and must never complete or leave: it
-			// stays on the stack AND stays the active controller so the next inbound customer
-			// message is routed to it and flow_manager restarts its schema via nodeMessage.
-			// Its schema end only ends the conversation, and is handled before the stack is
-			// read: a handover to an agent leaves the stack empty or without the owner.
+			// The owner bot stays on the stack and in control, so the next customer message
+			// restarts its schema; its end only ends the conversation.
 			t.log().DebugContext(ctx, "owner bot completed: owner kept as controller",
 				"thread_id", req.ThreadID, "owner_bot_id", req.MemberID)
 
@@ -1456,9 +1451,7 @@ func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *d
 			t.log().InfoContext(ctx, "transient bot completed, owner kept as controller to start on next message",
 				"thread_id", req.ThreadID, "owner_bot_id", *newTop.MemberID)
 
-			// The conversation stays open unless its owner flow had ended: flow_manager
-			// resumes an owner schema that the transient bot paused, and that schema's end
-			// closes it.
+			// flow_manager resumes the owner schema the transient paused; its end closes it.
 			return nil
 		}
 
@@ -1470,7 +1463,6 @@ func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *d
 	})
 }
 
-// ReleaseBotControl stops the active bot in the caller's transaction.
 func (t *ThreadManagementService) ReleaseBotControl(ctx context.Context, uow store.UnitOfWork, req *dto.ReleaseBotControlRequest) error {
 	if req == nil {
 		return errors.InvalidArgument("request cannot be nil", errors.WithID("service.thread_manager.release_bot_control"))
@@ -1542,10 +1534,8 @@ func (t *ThreadManagementService) ReleaseBotControl(ctx context.Context, uow sto
 	}, newTop.Position, model.BotControlReasonClientLeave, true)
 }
 
-// releaseWholeStack pops every bot off the control stack, top first, and
-// announces each release; the last pop leaves no bot in control, so no grant
-// follows and no schema starts until the customer writes again. false when no
-// bot was on the stack.
+// releaseWholeStack pops every bot, top first, and grants control to none, so no schema
+// starts until the customer writes again; false when the stack was empty.
 func (t *ThreadManagementService) releaseWholeStack(ctx context.Context, uow store.UnitOfWork, req *dto.ReleaseBotControlRequest, stack []*model.BotControlStackEntry, triggeredBy *uuid.UUID) (bool, error) {
 	var released bool
 
@@ -1569,10 +1559,8 @@ func (t *ThreadManagementService) releaseWholeStack(ctx context.Context, uow sto
 	return released, nil
 }
 
-// releaseOwnerBotOffStack announces the owner bot's release when no bot is on
-// the control stack or in control. The owner bot takes control back even off
-// the stack (RestoreController), so its schema may still wait under an agent
-// there and has to be told that the customer left.
+// releaseOwnerBotOffStack announces the owner bot's release when no bot is on the stack
+// or in control: its schema may still wait under an agent.
 func (t *ThreadManagementService) releaseOwnerBotOffStack(ctx context.Context, uow store.UnitOfWork, req *dto.ReleaseBotControlRequest) error {
 	thread, err := uow.ThreadStore().Get(ctx, queryobject.NewThreadQueryObject().WithIDFilter(req.ThreadID).WithDomainIDFilter(req.DomainID))
 	if err != nil {
@@ -1591,9 +1579,7 @@ func (t *ThreadManagementService) releaseOwnerBotOffStack(ctx context.Context, u
 	return t.publishBotControlReleased(ctx, uow, req.ThreadID, *thread.OwnerBotID, contactID, 0, req.DomainID, nil, model.BotControlReasonClientLeave)
 }
 
-// RemoveAgents removes every agent from the thread in the caller's
-// transaction, which holds the thread lock, and returns their leave messages.
-// Bot control is not restored: the initiator ends the conversation.
+// RemoveAgents does not restore bot control: the initiator ends the conversation.
 func (t *ThreadManagementService) RemoveAgents(ctx context.Context, uow store.UnitOfWork, req *dto.RemoveAgentsRequest) ([]*model.Message, error) {
 	members, err := uow.ThreadDialogStore().GetQuickView(ctx, &model.ThreadDialogStoreFilter{
 		ThreadIDs: []uuid.UUID{req.ThreadID},
@@ -1605,8 +1591,7 @@ func (t *ThreadManagementService) RemoveAgents(ctx context.Context, uow store.Un
 	var (
 		initiator *model.ThreadDialogExtended
 		left      []*model.Message
-		// receivers are the members still in the thread, the leaving agent
-		// among them, as in RemoveMember.
+		// receivers include the leaving agent, as in RemoveMember.
 		receivers = members
 	)
 
@@ -1676,8 +1661,7 @@ func (t *ThreadManagementService) HandBackToBot(ctx context.Context, req *dto.Ha
 				errors.WithCode(codes.FailedPrecondition), errors.WithID("service.thread_manager.hand_back_to_bot"))
 		}
 
-		// With the owner bot leading the conversation again an owner flow may
-		// run in it, so an agent leaving no longer closes it; the flow's end does.
+		// With the owner bot in control its flow's end closes the conversation, not an agent leaving.
 		if err = resumeOwnerFlow(ctx, uow, req.ThreadID, req.DomainID); err != nil {
 			return err
 		}

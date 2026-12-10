@@ -11,8 +11,7 @@ import (
 	"github.com/webitel/im-thread-service/internal/store"
 )
 
-// The fake must behave like the postgres store where service tests rely on it
-// (see conversation_store_integration_test.go).
+// The fake must behave like the postgres store where service tests rely on it.
 func TestFakeConversationStore_Invariants(t *testing.T) {
 	ctx := t.Context()
 	s := newFakeConversationStore()
