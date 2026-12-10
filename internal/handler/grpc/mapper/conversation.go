@@ -30,7 +30,7 @@ func Conversation(c *model.Conversation) *impb.Conversation {
 	out := &impb.Conversation{
 		Id:        c.ID.String(),
 		ThreadId:  c.ThreadID.String(),
-		DomainId:  int32(c.DomainID),
+		DomainId:  int32(c.DomainID), //nolint:gosec // G115: domain ids reach the service as int32 proto fields
 		CreatedAt: c.CreatedAt.UnixMilli(),
 	}
 

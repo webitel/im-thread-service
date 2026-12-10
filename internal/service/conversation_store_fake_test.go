@@ -95,6 +95,7 @@ func (f *fakeConversationStore) List(_ context.Context, threadID uuid.UUID, doma
 	defer f.mu.Unlock()
 
 	var out []*model.Conversation
+
 	for _, c := range f.conv {
 		if c.ThreadID == threadID && (domainID == 0 || c.DomainID == domainID) {
 			cp := *c
