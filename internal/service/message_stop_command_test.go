@@ -312,6 +312,9 @@ func TestCloseCommand_Execute_ByWhoSendsIt(t *testing.T) {
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 			f.uow.messageStore = messageStore
+			// A bot still controls the thread after the release: the owner bot
+			// took over from a stopped transient one.
+			f.uow.threadStore = &fakeThreadStore{getResult: &model.Thread{ID: f.threadID, DomainID: 1, BotControllerID: ptr(uuid.New())}}
 
 			sender := &MessageService{tagHooks: &fakeTagHooks{}, logger: logger, uow: f.uow, providersAdapter: providers}
 			from := tc.sender(f)

@@ -203,19 +203,11 @@ func TestCompleteBotControl_Conversation_Integration(t *testing.T) {
 	outbox := &fakeOutboxStore{}
 	svc := f.threads(outbox, nil)
 
-	// A transient bot took control from the owner bot.
-	transient := uuid.New()
-	f.exec(t, `insert into im_thread.thread_dialog (id, domain_id, thread_id, member_id, thread_role, is_bot, auto_leave) values ($1, $2, $3, $4, $5, true, true)`,
-		transient, itConversationDomainID, f.threadID, uuid.New(), int(model.RoleMember))
-	f.exec(t, `insert into im_thread.bot_control_stack (thread_id, member_id, position) values ($1, $2, 1)`, f.threadID, transient)
-	f.exec(t, `update im_thread.thread set bot_controller_id = $1 where id = $2`, transient, f.threadID)
+	transient := f.transientTakesOver(t)
 
 	first, err := f.customerWrites(ctx, outbox, nil)
 	require.NoError(t, err)
 	require.NotNil(t, first)
-
-	require.NoError(t, f.complete(ctx, svc, f.botDialog))
-	assert.Nil(t, f.closeReason(t, *first), "the transient bot holds the conversation")
 
 	require.NoError(t, f.complete(ctx, svc, transient))
 	assert.Nil(t, f.closeReason(t, *first), "the owner schema the transient bot paused resumes in the conversation")
@@ -228,19 +220,36 @@ func TestCompleteBotControl_Conversation_Integration(t *testing.T) {
 	require.NotNil(t, second)
 	assert.NotEqual(t, *first, *second, "the customer's next message opens a new conversation")
 
+	// The owner schema ends while a transient bot works: the bot holds the
+	// conversation, and its completion closes it.
+	transient = f.transientTakesOver(t)
+
+	require.NoError(t, f.complete(ctx, svc, f.botDialog))
+	assert.Nil(t, f.closeReason(t, *second), "the transient bot holds the conversation")
+
+	require.NoError(t, f.complete(ctx, svc, transient))
+	assert.Equal(t, ptr(string(model.ConversationCloseReasonAgentLeave)), f.closeReason(t, *second))
+
+	third, err := f.customerWrites(ctx, outbox, nil)
+	require.NoError(t, err)
+	require.NotNil(t, third)
+
 	require.NoError(t, svc.CompleteBotControl(ctx, &dto.CompleteBotControlRequest{
 		ThreadID: f.threadID,
 		MemberID: f.botDialog,
 		DomainID: itConversationDomainID + 1,
 	}), "a completion from another domain is ignored")
-	assert.Nil(t, f.closeReason(t, *second), "and closes nothing")
+	assert.Nil(t, f.closeReason(t, *third), "and closes nothing")
 
 	require.NoError(t, f.complete(ctx, svc, f.botDialog))
 	require.NoError(t, f.complete(ctx, svc, f.botDialog))
-	assert.Equal(t, ptr(string(model.ConversationCloseReasonFlowEnd)), f.closeReason(t, *second))
+	assert.Equal(t, ptr(string(model.ConversationCloseReasonFlowEnd)), f.closeReason(t, *third))
 
-	assert.Equal(t, []string{string(model.ConversationCloseReasonFlowEnd), string(model.ConversationCloseReasonFlowEnd)},
-		closedReasons(outbox), "a repeated completion closes nothing")
+	assert.Equal(t, []string{
+		string(model.ConversationCloseReasonFlowEnd),
+		string(model.ConversationCloseReasonAgentLeave),
+		string(model.ConversationCloseReasonFlowEnd),
+	}, closedReasons(outbox), "a repeated completion closes nothing")
 
 	require.NoError(t, svc.CompleteBotControl(ctx, &dto.CompleteBotControlRequest{
 		ThreadID: uuid.New(),

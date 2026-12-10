@@ -10,6 +10,7 @@ import (
 	"github.com/webitel/im-thread-service/internal/domain/model"
 	"github.com/webitel/im-thread-service/internal/service/dto"
 	"github.com/webitel/im-thread-service/internal/store"
+	queryobject "github.com/webitel/im-thread-service/internal/store/query_object"
 )
 
 const botStoppedSystemType = "bot_stopped"
@@ -60,7 +61,8 @@ func isCustomer(thread *model.Thread, sender *model.ThreadDialog) bool {
 
 // Execute stops the active bot under the thread lock. The customer's /close
 // also removes the agents and closes the open conversation, which bot_stopped
-// is then saved in.
+// is then saved in; anyone else's /close that stops the owner bot leaves the
+// conversation to its agents.
 func (c *CloseCommand) Execute(ctx context.Context, uow store.UnitOfWork, req CommandRequest) (*CommandResult, error) {
 	in, t := req.Message, req.Thread
 	domainID := int(in.DomainID)
@@ -98,7 +100,7 @@ func (c *CloseCommand) Execute(ctx context.Context, uow store.UnitOfWork, req Co
 	}
 
 	if !customer {
-		return result, nil
+		return result, c.endStoppedOwnerFlow(ctx, uow, thread)
 	}
 
 	if result.Notices, err = c.agents.RemoveAgents(ctx, uow, &dto.RemoveAgentsRequest{
@@ -124,6 +126,29 @@ func (c *CloseCommand) Execute(ctx context.Context, uow store.UnitOfWork, req Co
 	log.InfoContext(ctx, "customer ended the conversation via /close", slog.Int("agents_removed", len(result.Notices)))
 
 	return result, nil
+}
+
+// endStoppedOwnerFlow ends the owner flow in the open conversation when the
+// /close of someone other than the customer left no bot in control: the
+// conversation then lasts while an agent holds it and closes when the last
+// one leaves. A transient bot stopped hands control back to the owner bot,
+// and flow_manager starts its flow afresh: the conversation is the owner
+// flow's again.
+func (c *CloseCommand) endStoppedOwnerFlow(ctx context.Context, uow store.UnitOfWork, locked *model.ConversationThread) error {
+	if locked.ConversationID == nil {
+		return nil
+	}
+
+	thread, err := uow.ThreadStore().Get(ctx, queryobject.NewThreadQueryObject().WithIDFilter(locked.ThreadID).WithDomainIDFilter(locked.DomainID))
+	if err != nil {
+		return err
+	}
+
+	if thread.BotControllerID != nil {
+		return resumeOwnerFlow(ctx, uow, locked.ThreadID, locked.DomainID)
+	}
+
+	return endOwnerFlow(ctx, uow, thread, locked.ConversationID, model.ConversationCloseReasonAgentLeave)
 }
 
 func buildBotStoppedMessage(in *dto.SendTextRequest, t *model.Thread) *model.Message {

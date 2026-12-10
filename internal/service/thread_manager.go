@@ -751,6 +751,12 @@ func (t *ThreadManagementService) Transfer(ctx context.Context, req *dto.Transfe
 			}
 		}
 
+		// The initiator left; the member it transferred to joined first and
+		// holds the conversation, so it closes only when that one does not.
+		if err = closeAfterLeave(ctx, uow, req.ThreadID, newMember.DomainID, initiator.ID, initiator.IsBot); err != nil {
+			return err
+		}
+
 		newMemberID = newMember.ID
 
 		return nil
@@ -1088,7 +1094,8 @@ func (t *ThreadManagementService) RemoveMember(ctx context.Context, req *dto.Rem
 
 		systemMessages = append(systemMessages, systemMessage)
 
-		return nil
+		// After the leave message is stored in the conversation it may close.
+		return closeAfterLeave(ctx, uow, target.ThreadID, domainID, target.ID, target.IsBot)
 	})
 	if err != nil {
 		return err
@@ -1376,7 +1383,7 @@ func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *d
 			t.log().DebugContext(ctx, "owner bot completed: owner kept as controller",
 				"thread_id", req.ThreadID, "owner_bot_id", req.MemberID)
 
-			return closeUnheldConversation(ctx, uow, thread, req.ConversationID, req.CloseReason())
+			return endOwnerFlow(ctx, uow, thread, req.ConversationID, req.CloseReason())
 		}
 
 		stack, err := uow.BotControl().GetStack(ctx, req.ThreadID)
@@ -1417,6 +1424,11 @@ func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *d
 			return err
 		}
 
+		// The bot was the last to hold a conversation whose owner flow had ended.
+		if err = closeIfFlowEnded(ctx, uow, req.ThreadID, thread.DomainID); err != nil {
+			return err
+		}
+
 		// A transient bot below the top completed (an intermediate hop in a chain of transfers).
 		// Pop soft-deleted its auto_leave dialog, but the active controller is unchanged, so no
 		// grant must be published — publishing one would re-grant control to the running top bot.
@@ -1444,8 +1456,9 @@ func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *d
 			t.log().InfoContext(ctx, "transient bot completed, owner kept as controller to start on next message",
 				"thread_id", req.ThreadID, "owner_bot_id", *newTop.MemberID)
 
-			// The conversation stays open: flow_manager resumes an owner schema that the
-			// transient bot paused, and that schema's end closes it.
+			// The conversation stays open unless its owner flow had ended: flow_manager
+			// resumes an owner schema that the transient bot paused, and that schema's end
+			// closes it.
 			return nil
 		}
 
@@ -1648,6 +1661,11 @@ func (t *ThreadManagementService) HandBackToBot(ctx context.Context, req *dto.Ha
 	}
 
 	return t.uow.WithinTransaction(ctx, func(ctx context.Context, uow store.UnitOfWork) error {
+		// Lock order thread -> thread_dialog, same as Send.
+		if err := uow.ThreadStore().LockForUpdate(ctx, req.ThreadID); err != nil {
+			return err
+		}
+
 		controller, _, err := uow.BotControl().RestoreController(ctx, req.ThreadID)
 		if err != nil {
 			return err
@@ -1656,6 +1674,12 @@ func (t *ThreadManagementService) HandBackToBot(ctx context.Context, req *dto.Ha
 		if controller == nil {
 			return errors.New("thread has no bot to hand the conversation back to",
 				errors.WithCode(codes.FailedPrecondition), errors.WithID("service.thread_manager.hand_back_to_bot"))
+		}
+
+		// With the owner bot leading the conversation again an owner flow may
+		// run in it, so an agent leaving no longer closes it; the flow's end does.
+		if err = resumeOwnerFlow(ctx, uow, req.ThreadID, req.DomainID); err != nil {
+			return err
 		}
 
 		dialog := botControlStackEntryToDialog(controller)
