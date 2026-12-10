@@ -30,8 +30,7 @@ func (f *conversationFixture) closedEvents() []*event.ConversationClosed {
 	return out
 }
 
-// closeFixture is a conversationFixture with an open conversation and the
-// bot control stack and members the closing rules read.
+// closeFixture: an open conversation with the stack and members the closing rules read.
 type closeFixture struct {
 	*conversationFixture
 
@@ -82,8 +81,18 @@ func (f *closeFixture) member(contactID uuid.UUID, role model.ThreadRole, isBot 
 	}
 }
 
-// requireClosed asserts the conversation is closed with reason and announced
-// once; an empty reason asserts it is still open and nothing was announced.
+func (f *closeFixture) botOnStack(id uuid.UUID, position int) {
+	f.stack.stackResult = append(f.stack.stackResult, &model.BotControlStackEntry{MemberID: &id, Position: position})
+	f.dialogs.quickViewResult = append(f.dialogs.quickViewResult, &model.ThreadDialog{
+		BaseModel:  shared.BaseModel{ID: id, DomainID: 1, CreatedAt: f.openedAt},
+		ContactID:  uuid.New(),
+		ThreadID:   f.threadID,
+		ThreadRole: model.RoleMember,
+		IsBot:      true,
+	})
+}
+
+// requireClosed with an empty reason asserts it is open and nothing was announced.
 func (f *closeFixture) requireClosed(t *testing.T, reason model.ConversationCloseReason) {
 	t.Helper()
 
@@ -124,18 +133,16 @@ func TestCloseConversation_RepeatedCloseDoesNothing(t *testing.T) {
 	assert.Equal(t, "im_thread."+f.threadID.String()+".conversation.closed.v1", f.outbox.published[len(f.outbox.published)-1].topic)
 }
 
-func TestCloseUnheldConversation(t *testing.T) {
+func TestEndOwnerFlow(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
 		name string
 		// extraBot puts a bot besides the owner bot on the control stack.
 		extraBot bool
-		// agentJoined adds an agent who joined that long after the
-		// conversation opened; nil adds none.
+		// agentJoined: how long after the opening an agent joined; nil for none.
 		agentJoined *time.Duration
-		// botControls puts the owner bot in control, as after an agent
-		// handed the thread back.
+		// botControls: the owner bot controls, as after a handback.
 		botControls bool
 		wantClosed  bool
 	}{
@@ -153,7 +160,7 @@ func TestCloseUnheldConversation(t *testing.T) {
 			f := newCloseFixture(t)
 
 			if tc.extraBot {
-				f.stack.stackResult = append(f.stack.stackResult, &model.BotControlStackEntry{MemberID: ptr(uuid.New())})
+				f.botOnStack(uuid.New(), 1)
 			}
 
 			if tc.agentJoined != nil {
@@ -165,24 +172,29 @@ func TestCloseUnheldConversation(t *testing.T) {
 				f.thread.BotControllerID = &f.ownerBot
 			}
 
-			require.NoError(t, closeUnheldConversation(t.Context(), f.uow, f.thread, nil, model.ConversationCloseReasonFlowEnd))
+			require.NoError(t, endOwnerFlow(t.Context(), f.uow, f.thread, nil, model.ConversationCloseReasonFlowEnd))
+
+			conv, err := f.convs.Get(t.Context(), f.convID, 1)
+			require.NoError(t, err)
 
 			if tc.wantClosed {
 				f.requireClosed(t, model.ConversationCloseReasonFlowEnd)
+				assert.Nil(t, conv.FlowEndedAt)
 			} else {
 				f.requireClosed(t, "")
+				assert.NotNil(t, conv.FlowEndedAt, "the last one holding it closes it on leaving")
 			}
 		})
 	}
 }
 
-func TestCloseUnheldConversation_NoneOpen(t *testing.T) {
+func TestEndOwnerFlow_NoneOpen(t *testing.T) {
 	t.Parallel()
 
 	f := newCloseFixture(t)
 	require.NoError(t, closeConversation(t.Context(), f.uow, f.convID, 1, model.ConversationCloseReasonClientLeave))
 
-	require.NoError(t, closeUnheldConversation(t.Context(), f.uow, f.thread, nil, model.ConversationCloseReasonFlowEnd))
+	require.NoError(t, endOwnerFlow(t.Context(), f.uow, f.thread, nil, model.ConversationCloseReasonFlowEnd))
 
 	f.requireClosed(t, model.ConversationCloseReasonClientLeave)
 }
@@ -197,14 +209,14 @@ func TestCompleteBotControl_Conversation(t *testing.T) {
 		// completing is the bot whose schema ended; nil is the owner bot.
 		completing *uuid.UUID
 		failed     bool
-		// names is the conversation the completion names: "open", "other"
-		// or none.
+		// names: the conversation the completion names: open, other or none.
 		names string
-		// stack is the control stack above the owner bot, bottom first;
-		// noStack leaves it empty, as after a handover to an agent.
+		// stack: above the owner bot, bottom first; noStack empties it, as after a handover.
 		stack   []uuid.UUID
 		noStack bool
-		want    model.ConversationCloseReason
+		// flowEnded marks the conversation as one whose owner flow had ended.
+		flowEnded bool
+		want      model.ConversationCloseReason
 	}{
 		{name: "owner flow ends", want: model.ConversationCloseReasonFlowEnd},
 		{name: "owner flow fails", failed: true, want: model.ConversationCloseReasonFlowErr},
@@ -214,6 +226,8 @@ func TestCompleteBotControl_Conversation(t *testing.T) {
 		{name: "transient bot hands control back to the owner", completing: &transient, stack: []uuid.UUID{transient}},
 		{name: "transient bot below the active one completes", completing: &transient, stack: []uuid.UUID{transient, nested}},
 		{name: "transient bot hands control back to a bot below it", completing: &transient, stack: []uuid.UUID{nested, transient}},
+		{name: "transient bot was the last to hold it after the owner flow ended", completing: &transient, stack: []uuid.UUID{transient}, flowEnded: true, want: model.ConversationCloseReasonAgentLeave},
+		{name: "transient bot completes while another holds it after the owner flow ended", completing: &transient, stack: []uuid.UUID{transient, nested}, flowEnded: true},
 	}
 
 	for _, tc := range cases {
@@ -222,12 +236,16 @@ func TestCompleteBotControl_Conversation(t *testing.T) {
 
 			f := newCloseFixture(t)
 
+			if tc.flowEnded {
+				f.flowEnds(t)
+			}
+
 			if tc.noStack {
 				f.stack.stackResult = nil
 			}
 
 			for i, id := range tc.stack {
-				f.stack.stackResult = append(f.stack.stackResult, &model.BotControlStackEntry{MemberID: &id, Position: i + 1})
+				f.botOnStack(id, i+1)
 			}
 
 			req := &dto.CompleteBotControlRequest{ThreadID: f.threadID, MemberID: f.ownerBot, DomainID: 1, Failed: tc.failed}
@@ -260,7 +278,6 @@ func TestCompleteBotControl_Conversation(t *testing.T) {
 	}
 }
 
-// goneThreadStore is a thread store whose thread no longer exists.
 type goneThreadStore struct {
 	*fakeThreadStore
 }
@@ -269,8 +286,7 @@ func (goneThreadStore) LockForUpdate(context.Context, uuid.UUID) error {
 	return errors.NotFound("thread not found")
 }
 
-// A completion from another domain or for a thread that is gone changes
-// nothing and is not an error.
+// A completion from another domain or for a gone thread is a no-op.
 func TestCompleteBotControl_ForeignDomainOrGoneThread(t *testing.T) {
 	t.Parallel()
 
@@ -292,7 +308,7 @@ func TestCompleteBotControl_ForeignDomainOrGoneThread(t *testing.T) {
 
 			f := newCloseFixture(t)
 			transient := uuid.New()
-			f.stack.stackResult = append(f.stack.stackResult, &model.BotControlStackEntry{MemberID: &transient, Position: 1})
+			f.botOnStack(transient, 1)
 			f.uow.threadStore = tc.threads(f)
 
 			svc := &ThreadManagementService{tagHooks: &fakeTagHooks{}, uow: f.uow}

@@ -44,10 +44,8 @@ func (c *CloseCommand) CanExecute(req CommandRequest) bool {
 	return isCustomer(req.Thread, req.Sender)
 }
 
-// isCustomer reports whether sender is the person who founded the thread
-// together with its owner bot, as ConversationThread.HasConversations and
-// SenderIsCustomer, but only while the owner bot is still in the thread: the
-// members read before the lock do not include one that left.
+// isCustomer mirrors ConversationThread.SenderIsCustomer and also requires the owner
+// bot to still be in the thread.
 func isCustomer(thread *model.Thread, sender *model.ThreadDialog) bool {
 	if thread.OwnerBotID == nil || sender == nil || sender.IsBot || sender.ThreadRole != model.RoleOwner || sender.InvitedBy != nil {
 		return false
@@ -58,9 +56,8 @@ func isCustomer(thread *model.Thread, sender *model.ThreadDialog) bool {
 	return ownerBot != nil && ownerBot.ThreadRole == model.RoleOwner
 }
 
-// Execute stops the active bot under the thread lock. The customer's /close
-// also removes the agents and closes the open conversation, which bot_stopped
-// is then saved in.
+// In a thread with conversations, /close of the customer or an agent ends it all:
+// every bot stops, the agents leave and the conversation closes.
 func (c *CloseCommand) Execute(ctx context.Context, uow store.UnitOfWork, req CommandRequest) (*CommandResult, error) {
 	in, t := req.Message, req.Thread
 	domainID := int(in.DomainID)
@@ -78,14 +75,14 @@ func (c *CloseCommand) Execute(ctx context.Context, uow store.UnitOfWork, req Co
 		initiatorMemberID = req.Sender.ID
 	}
 
-	customer := thread.HasConversations() && thread.SenderIsCustomer()
+	reason, ends := closeReason(thread)
 
-	// The customer's /close stops every bot, so none takes the thread over.
+	// Ending the conversation stops every bot, so none takes the thread over.
 	if err = c.bots.ReleaseBotControl(ctx, uow, &dto.ReleaseBotControlRequest{
 		ThreadID:          t.ID,
 		InitiatorMemberID: initiatorMemberID,
 		DomainID:          domainID,
-		All:               customer,
+		All:               ends,
 	}); err != nil {
 		return nil, err
 	}
@@ -97,7 +94,7 @@ func (c *CloseCommand) Execute(ctx context.Context, uow store.UnitOfWork, req Co
 		Conversation: &givenConversation{id: thread.ConversationID},
 	}
 
-	if !customer {
+	if !ends {
 		return result, nil
 	}
 
@@ -105,7 +102,7 @@ func (c *CloseCommand) Execute(ctx context.Context, uow store.UnitOfWork, req Co
 		ThreadID:           t.ID,
 		DomainID:           domainID,
 		InitiatorContactID: in.From.ID,
-		Reason:             string(model.ConversationCloseReasonClientLeave),
+		Reason:             string(reason),
 	}); err != nil {
 		return nil, err
 	}
@@ -116,14 +113,28 @@ func (c *CloseCommand) Execute(ctx context.Context, uow store.UnitOfWork, req Co
 	})
 
 	if thread.ConversationID != nil {
-		if err = closeConversation(ctx, uow, *thread.ConversationID, domainID, model.ConversationCloseReasonClientLeave); err != nil {
+		if err = closeConversation(ctx, uow, *thread.ConversationID, domainID, reason); err != nil {
 			return nil, err
 		}
 	}
 
-	log.InfoContext(ctx, "customer ended the conversation via /close", slog.Int("agents_removed", len(result.Notices)))
+	log.InfoContext(ctx, "conversation ended via /close", slog.String("reason", string(reason)), slog.Int("agents_removed", len(result.Notices)))
 
 	return result, nil
+}
+
+// closeReason returns false when /close only stops the bot.
+func closeReason(thread *model.ConversationThread) (model.ConversationCloseReason, bool) {
+	switch {
+	case !thread.HasConversations():
+		return "", false
+	case thread.SenderIsCustomer():
+		return model.ConversationCloseReasonClientLeave, true
+	case thread.SenderIsAgent():
+		return model.ConversationCloseReasonAgentLeave, true
+	default:
+		return "", false
+	}
 }
 
 func buildBotStoppedMessage(in *dto.SendTextRequest, t *model.Thread) *model.Message {

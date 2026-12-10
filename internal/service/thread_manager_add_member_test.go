@@ -175,9 +175,7 @@ func (f fakeUnitOfWork) ContactCandidates() store.ContactCandidateStore {
 	return f.candidateStore
 }
 
-// Conversations defaults to a stateless store of threads without
-// conversations; the stateful fake keeps state across calls of one test, so
-// tests that use conversations inject newFakeConversationStore().
+// Tests with conversations inject newFakeConversationStore().
 func (f fakeUnitOfWork) Conversations() store.ConversationStore {
 	if f.conversationStore == nil {
 		return noConversationStore{}
@@ -1049,8 +1047,7 @@ func TestRemoveMember_SystemCall_RecordsSenderWithoutMembership(t *testing.T) {
 	require.Nil(t, messageStore.lastSavedSystemMessage.Member)
 }
 
-// goneMemberDialogStore is a dialog store whose member already left the
-// thread, as when another call removed the member after this one read it.
+// goneMemberDialogStore: the member was already removed by another call.
 type goneMemberDialogStore struct {
 	*fakeThreadDialogStore
 }
@@ -1059,8 +1056,7 @@ func (goneMemberDialogStore) Delete(context.Context, uuid.UUID, *string) error {
 	return errors.NotFound("no thread member found to delete")
 }
 
-// TestRemoveMember_MemberAlreadyLeft covers a second removal of the same member: it fails as
-// not found and announces no second leave.
+// A second removal of the same member fails as not found and announces nothing.
 func TestRemoveMember_MemberAlreadyLeft(t *testing.T) {
 	threadID := uuid.New()
 	targetID := uuid.New()
@@ -1105,8 +1101,7 @@ func TestRemoveMember_MemberAlreadyLeft(t *testing.T) {
 	require.Zero(t, botControl.restoreCalls, "bot control is not restored for a member who left earlier")
 }
 
-// TestTransfer_InitiatorAlreadyLeft covers a transfer by a member who left the thread in the
-// meantime: it fails as not found before anything is announced, which rolls the new member back.
+// A transfer by a member who already left fails before announcing anything.
 func TestTransfer_InitiatorAlreadyLeft(t *testing.T) {
 	threadID := uuid.New()
 	initiatorContactID := uuid.New()

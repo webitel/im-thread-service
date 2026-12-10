@@ -10,11 +10,10 @@ import (
 	"github.com/webitel/im-thread-service/internal/domain/event"
 	"github.com/webitel/im-thread-service/internal/domain/model"
 	"github.com/webitel/im-thread-service/internal/store"
+	queryobject "github.com/webitel/im-thread-service/internal/store/query_object"
 )
 
-// closeConversation closes conversation id with reason and publishes
-// conversation.closed; one that is already closed is left as it is. The caller
-// holds the thread lock.
+// closeConversation leaves a closed conversation as it is; the caller holds the thread lock.
 func closeConversation(ctx context.Context, uow store.UnitOfWork, id uuid.UUID, domainID int, reason model.ConversationCloseReason) error {
 	conv, err := uow.Conversations().Close(ctx, id, domainID, reason)
 	if errors.Is(err, store.ErrConversationNotFound) {
@@ -36,11 +35,9 @@ func closeConversation(ctx context.Context, uow store.UnitOfWork, id uuid.UUID, 
 	return uow.Outbox().Publish(ctx, closed.Topic(), closed)
 }
 
-// closeUnheldConversation closes the open conversation of thread with reason
-// once nobody but the owner bot works in it. only, when set, is the
-// conversation the trigger belongs to: a different open one is left alone.
-// The caller holds the thread lock.
-func closeUnheldConversation(ctx context.Context, uow store.UnitOfWork, thread *model.Thread, only *uuid.UUID, reason model.ConversationCloseReason) error {
+// endOwnerFlow closes the open conversation, or marks it while someone still holds it;
+// only, when set, skips a different open one. The caller holds the thread lock.
+func endOwnerFlow(ctx context.Context, uow store.UnitOfWork, thread *model.Thread, only *uuid.UUID, reason model.ConversationCloseReason) error {
 	conv, err := uow.Conversations().FindOpen(ctx, thread.ID, thread.DomainID)
 	if errors.Is(err, store.ErrConversationNotFound) {
 		return nil
@@ -55,38 +52,128 @@ func closeUnheldConversation(ctx context.Context, uow store.UnitOfWork, thread *
 	}
 
 	held, err := conversationHeld(ctx, uow, thread, conv)
-	if err != nil || held {
+	if err != nil {
 		return err
+	}
+
+	if held {
+		return uow.Conversations().MarkFlowEnded(ctx, conv.ID, conv.DomainID)
 	}
 
 	return closeConversation(ctx, uow, conv.ID, conv.DomainID, reason)
 }
 
-// conversationHeld reports whether someone besides the owner bot works in
-// conv: another bot on the control stack, or an agent who joined during it
-// and leads the chat, which no bot controls then. An agent who handed the
-// thread back to the bot only waits to be removed.
+// closeAfterLeave runs after the leave message is stored: the owner bot leaving ends the
+// owner flow, anyone else closes a flow-ended conversation nobody holds.
+func closeAfterLeave(ctx context.Context, uow store.UnitOfWork, threadID uuid.UUID, domainID int, member uuid.UUID, isBot bool) error {
+	conv, err := uow.Conversations().FindOpen(ctx, threadID, domainID)
+	if errors.Is(err, store.ErrConversationNotFound) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	// Only a bot may be the owner bot; others matter only after the flow ended.
+	if !isBot && conv.FlowEndedAt == nil {
+		return nil
+	}
+
+	thread, err := uow.ThreadStore().Get(ctx, queryobject.NewThreadQueryObject().WithIDFilter(threadID).WithDomainIDFilter(domainID))
+	if err != nil {
+		return err
+	}
+
+	if thread.OwnerBotID != nil && *thread.OwnerBotID == member {
+		return endOwnerFlow(ctx, uow, thread, nil, model.ConversationCloseReasonFlowEnd)
+	}
+
+	return closeFlowEnded(ctx, uow, thread, conv)
+}
+
+// closeIfFlowEnded runs after a bot left the control stack.
+func closeIfFlowEnded(ctx context.Context, uow store.UnitOfWork, threadID uuid.UUID, domainID int) error {
+	conv, err := uow.Conversations().FindOpen(ctx, threadID, domainID)
+	if errors.Is(err, store.ErrConversationNotFound) {
+		return nil
+	}
+
+	if err != nil || conv.FlowEndedAt == nil {
+		return err
+	}
+
+	thread, err := uow.ThreadStore().Get(ctx, queryobject.NewThreadQueryObject().WithIDFilter(threadID).WithDomainIDFilter(domainID))
+	if err != nil {
+		return err
+	}
+
+	return closeFlowEnded(ctx, uow, thread, conv)
+}
+
+// resumeOwnerFlow clears the mark once the owner bot controls the thread again; with a
+// transient bot in control the owner flow is still over.
+func resumeOwnerFlow(ctx context.Context, uow store.UnitOfWork, threadID uuid.UUID, domainID int) error {
+	conv, err := uow.Conversations().FindOpen(ctx, threadID, domainID)
+	if errors.Is(err, store.ErrConversationNotFound) {
+		return nil
+	}
+
+	if err != nil || conv.FlowEndedAt == nil {
+		return err
+	}
+
+	thread, err := uow.ThreadStore().Get(ctx, queryobject.NewThreadQueryObject().WithIDFilter(threadID).WithDomainIDFilter(domainID))
+	if err != nil {
+		return err
+	}
+
+	if thread.OwnerBotID == nil || thread.BotControllerID == nil || *thread.BotControllerID != *thread.OwnerBotID {
+		return nil
+	}
+
+	return uow.Conversations().ClearFlowEnded(ctx, threadID, domainID)
+}
+
+// closeFlowEnded expects thread read after the caller's changes.
+func closeFlowEnded(ctx context.Context, uow store.UnitOfWork, thread *model.Thread, conv *model.Conversation) error {
+	if conv.FlowEndedAt == nil {
+		return nil
+	}
+
+	held, err := conversationHeld(ctx, uow, thread, conv)
+	if err != nil || held {
+		return err
+	}
+
+	return closeConversation(ctx, uow, conv.ID, conv.DomainID, model.ConversationCloseReasonAgentLeave)
+}
+
+// conversationHeld: a non-owner bot still in the thread is on the stack, or no bot
+// controls and an agent who joined during the conversation is present.
 func conversationHeld(ctx context.Context, uow store.UnitOfWork, thread *model.Thread, conv *model.Conversation) (bool, error) {
+	members, err := uow.ThreadDialogStore().GetQuickView(ctx, &model.ThreadDialogStoreFilter{
+		ThreadIDs: []uuid.UUID{conv.ThreadID},
+	})
+	if err != nil {
+		return false, err
+	}
+
 	stack, err := uow.BotControl().GetStack(ctx, conv.ThreadID)
 	if err != nil {
 		return false, err
 	}
 
+	// A bot removed from the thread may keep its stack entry; it works no more.
 	for _, entry := range stack {
-		if entry.MemberID != nil && (thread.OwnerBotID == nil || *entry.MemberID != *thread.OwnerBotID) {
+		if entry.MemberID != nil && (thread.OwnerBotID == nil || *entry.MemberID != *thread.OwnerBotID) &&
+			memberByID(members, *entry.MemberID) != nil {
 			return true, nil
 		}
 	}
 
 	if thread.BotControllerID != nil {
 		return false, nil
-	}
-
-	members, err := uow.ThreadDialogStore().GetQuickView(ctx, &model.ThreadDialogStoreFilter{
-		ThreadIDs: []uuid.UUID{conv.ThreadID},
-	})
-	if err != nil {
-		return false, err
 	}
 
 	for _, m := range members {

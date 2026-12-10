@@ -14,8 +14,7 @@ import (
 	"github.com/webitel/im-thread-service/internal/service/dto"
 )
 
-// withConversations makes the retry fixture's thread a customer thread: the
-// sender is the customer, the recipient its owner bot; both founded it.
+// withConversations makes the sender the customer and the recipient its owner bot.
 func (f *retryFixture) withConversations() *fakeConversationStore {
 	convs := newFakeConversationStore()
 	convs.addThread(f.thread.ID, 1, true)
@@ -44,9 +43,7 @@ func (f *retryFixture) published() (created []*event.MessageCreated, opened []*e
 	return created, opened, deleted
 }
 
-// Every send path of the message service writes through saveInConversation:
-// the customer's message opens a conversation and its created event carries
-// it.
+// Every send path saves through saveInConversation.
 func TestMessageService_SendPathsBindConversation(t *testing.T) {
 	t.Parallel()
 
@@ -210,9 +207,8 @@ func TestMessageService_SendPathsBindConversation(t *testing.T) {
 	})
 }
 
-// A retry on every path that supports one lands in its original's
-// conversation even after that one closed, and the replaced original's delete
-// event carries it too.
+// A retry lands in its original's conversation even after it closed, and the
+// replaced original's delete event carries it.
 func TestMessageService_RetryJoinsOriginalConversation(t *testing.T) {
 	t.Parallel()
 
@@ -289,8 +285,7 @@ func TestMessageService_RetryJoinsOriginalConversation(t *testing.T) {
 	}
 }
 
-// The thread manager's system messages (member removed, here) join the open
-// conversation too.
+// The thread manager's system messages join the open conversation too.
 func TestThreadManager_SystemMessageJoinsConversation(t *testing.T) {
 	t.Parallel()
 
