@@ -1,8 +1,6 @@
 package service
 
 import (
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -125,65 +123,6 @@ func TestCloseIfFlowEnded(t *testing.T) {
 		require.NoError(t, closeIfFlowEnded(t.Context(), f.uow, f.threadID, 1))
 		f.requireClosed(t, model.ConversationCloseReasonClientLeave)
 	})
-}
-
-// An agent's /close that leaves no bot in control ends the owner flow; one
-// that hands control back to the owner bot does not.
-func TestCloseCommand_AgentEndsOwnerFlow(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name string
-		// botControls is whether a bot controls the thread after the release.
-		botControls bool
-		flowEnded   bool
-		agentJoined *time.Duration
-		want        model.ConversationCloseReason
-		wantMarked  bool
-	}{
-		{name: "the agent holds it: open until the agent leaves", agentJoined: ptr(time.Duration(0)), wantMarked: true},
-		{name: "nobody holds it: closed", want: model.ConversationCloseReasonAgentLeave},
-		{name: "the owner bot took over from a stopped transient bot", botControls: true, agentJoined: ptr(time.Duration(0))},
-		{name: "the owner bot took over after the owner flow ended: its new flow owns it", botControls: true, flowEnded: true, agentJoined: ptr(time.Duration(0))},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			f := newCloseFixture(t)
-			f.stack.stackResult = nil
-
-			if tc.flowEnded {
-				f.flowEnds(t)
-			}
-
-			if tc.botControls {
-				f.thread.BotControllerID = &f.ownerBot
-			}
-
-			if tc.agentJoined != nil {
-				f.dialogs.quickViewResult = append(f.dialogs.quickViewResult,
-					f.member(f.agent, model.RoleMember, false, f.openedAt.Add(*tc.agentJoined)))
-			}
-
-			threader := &fakeThreadManager{}
-			cmd := NewCloseCommand(threader, threader, slog.New(slog.NewTextHandler(io.Discard, nil)))
-			in := &dto.SendTextRequest{From: shared.Peer{ID: f.agent}, To: shared.Peer{ID: f.customer}, Body: model.CommandClose.String(), DomainID: 1}
-
-			_, err := cmd.Execute(t.Context(), f.uow, newCommandRequest(&model.Thread{ID: f.threadID}, in))
-			require.NoError(t, err)
-
-			require.Equal(t, 1, threader.releaseCalls)
-			assert.False(t, threader.lastReleaseRequest.All, "only the bot is stopped")
-
-			f.requireClosed(t, tc.want)
-
-			conv, err := f.convs.Get(t.Context(), f.convID, 1)
-			require.NoError(t, err)
-			assert.Equal(t, tc.wantMarked, conv.FlowEndedAt != nil)
-		})
-	}
 }
 
 // The thread manager closes, marks and unmarks the conversation where a

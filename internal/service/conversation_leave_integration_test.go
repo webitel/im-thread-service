@@ -326,8 +326,9 @@ func TestHandBackToBot_TransientBot_KeepsFlowEnded_Integration(t *testing.T) {
 	assert.Equal(t, ptr(string(model.ConversationCloseReasonAgentLeave)), f.closeReason(t, *conv))
 }
 
-// An agent's /close stops the bot; the conversation lasts until the agent leaves.
-func TestCloseCommand_AgentStopsBot_Integration(t *testing.T) {
+// An agent's /close ends the conversation as the customer's does: every bot
+// stops, the agents leave, and the conversation closes with agent_leave.
+func TestCloseCommand_AgentEndsConversation_Integration(t *testing.T) {
 	f := newCloseIT(t)
 	ctx := t.Context()
 	outbox := &fakeOutboxStore{}
@@ -336,10 +337,10 @@ func TestCloseCommand_AgentStopsBot_Integration(t *testing.T) {
 	conv, err := f.customerWrites(ctx, outbox, nil)
 	require.NoError(t, err)
 
-	agent := f.agentJoins(t, outbox)
+	agent, other := f.agentJoins(t, outbox), f.agentJoins(t, outbox)
 	agentContact := f.contactOf(t, agent)
 
-	// The agent hands the thread back and then stops the bot.
+	// The agent hands the thread back, so the bot controls it, and then stops the bot.
 	require.NoError(t, svc.HandBackToBot(ctx, &dto.HandBackToBotRequest{
 		ThreadID:           f.threadID,
 		InitiatorContactID: agentContact,
@@ -354,26 +355,38 @@ func TestCloseCommand_AgentStopsBot_Integration(t *testing.T) {
 	require.NotNil(t, thread.BotControllerID, "the bot controls the thread")
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	closed := &fakeOutboxStore{}
 	messages := &MessageService{
 		logger:           logger,
 		tagHooks:         &fakeTagHooks{},
-		uow:              recordingOutboxUoW{UnitOfWork: f.uow, outbox: outbox},
+		uow:              recordingOutboxUoW{UnitOfWork: f.uow, outbox: closed},
 		providersAdapter: &sentRecorder{},
 	}
 
 	in := &dto.SendTextRequest{From: from, To: to, Body: model.CommandClose.String(), DomainID: itConversationDomainID, SendID: uuid.NewString()}
 
-	cmd, req, ok := NewCommandDispatcher([]Command{NewCloseCommand(svc, svc, logger)}).Match(thread, in)
+	cmd, req, ok := NewCommandDispatcher([]Command{NewCloseCommand(f.threads(closed, nil), f.threads(closed, nil), logger)}).Match(thread, in)
 	require.True(t, ok)
 
 	_, err = messages.runCommand(ctx, in, cmd, req)
 	require.NoError(t, err)
 
-	require.Nil(t, f.closeReason(t, *conv), "the agent holds it")
-	require.True(t, f.flowEnded(t, *conv), "no owner flow runs any more")
-
-	require.NoError(t, f.leave(ctx, svc, agent))
 	assert.Equal(t, ptr(string(model.ConversationCloseReasonAgentLeave)), f.closeReason(t, *conv))
+	assert.Equal(t, []string{string(model.ConversationCloseReasonAgentLeave)}, closedReasons(closed))
+
+	released := findReleasedEvent(closed)
+	require.NotNil(t, released, "the owner bot is told to stop")
+	assert.Equal(t, f.botDialog, released.MemberID)
+
+	var onStack, agentsLeft int
+	require.NoError(t, f.pool.QueryRow(ctx, `select count(*) from im_thread.bot_control_stack where thread_id = $1`, f.threadID).Scan(&onStack))
+	assert.Zero(t, onStack, "no bot is left on the control stack")
+
+	require.NoError(t, f.pool.QueryRow(ctx, `
+		select count(*) from im_thread.thread_dialog
+		where id = any($1) and deleted_at is not null and leave_reason = $2`,
+		[]uuid.UUID{agent, other}, string(model.ConversationCloseReasonAgentLeave)).Scan(&agentsLeft))
+	assert.Equal(t, 2, agentsLeft, "every agent left the thread")
 }
 
 // The owner flow's end and the last agent leaving lock the thread, so the

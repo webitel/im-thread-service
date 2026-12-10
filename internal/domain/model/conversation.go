@@ -71,3 +71,9 @@ func (t *ConversationThread) HasConversations() bool {
 func (t *ConversationThread) SenderIsCustomer() bool {
 	return t.SenderRole != nil && !t.SenderIsBot && *t.SenderRole == RoleOwner && t.SenderInvitedBy == nil
 }
+
+// SenderIsAgent reports whether the sender is an agent: a person in the
+// thread other than its founders.
+func (t *ConversationThread) SenderIsAgent() bool {
+	return t.SenderRole != nil && IsAgent(t.SenderIsBot, *t.SenderRole)
+}
