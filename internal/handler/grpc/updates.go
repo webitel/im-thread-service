@@ -536,6 +536,7 @@ func toUpdatedMessage(h *impb.HistoryMessage) *impb.UpdatedMessage {
 		Failures:      h.GetFailures(),
 
 		ReactedMetadata: h.GetReactedMetadata(),
+		ConversationId:  h.GetConversationId(),
 	}
 
 	if h.GetRevisionCount() > 0 {

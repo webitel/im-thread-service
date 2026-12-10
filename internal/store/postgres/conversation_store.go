@@ -130,6 +130,36 @@ func (s *conversationStore) Close(ctx context.Context, id uuid.UUID, domainID in
 	})
 }
 
+func (s *conversationStore) List(ctx context.Context, threadID uuid.UUID, domainID, offset, limit int) ([]*model.Conversation, error) {
+	const op = "postgres.conversation_store.list"
+
+	const query = `
+		select ` + conversationColumns + `
+		from im_thread.conversation
+		where thread_id = @ThreadID
+			and (@DomainID::bigint = 0 or domain_id = @DomainID)
+		order by created_at desc, id desc
+		offset @Offset
+		limit @Limit`
+
+	rows, err := s.db.Query(ctx, query, pgx.NamedArgs{
+		"ThreadID": threadID,
+		"DomainID": domainID,
+		"Offset":   offset,
+		"Limit":    limit,
+	})
+	if err != nil {
+		return nil, werrors.Internal("listing conversations", werrors.WithCause(err), werrors.WithID(op))
+	}
+
+	convs, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[model.Conversation])
+	if err != nil {
+		return nil, werrors.Internal("listing conversations", werrors.WithCause(err), werrors.WithID(op))
+	}
+
+	return convs, nil
+}
+
 func (s *conversationStore) MarkFlowEnded(ctx context.Context, id uuid.UUID, domainID int) error {
 	const query = `
 		update im_thread.conversation

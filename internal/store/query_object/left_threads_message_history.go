@@ -97,7 +97,7 @@ func (q *leftThreadsMessageHistoryQueryObject) DefaultFields() []string {
 		"id", "thread_id", "sender_id", "type", "body", "metadata",
 		"created_at", "updated_at", "domain_id",
 		"documents", "images", "location", "contact", "system",
-		"interactive", "member", "edited", "deleted_at",
+		"interactive", "member", "edited", "deleted_at", "conversation_id",
 	}
 }
 
@@ -115,6 +115,8 @@ func (q *leftThreadsMessageHistoryQueryObject) FieldsMetadata() map[string]field
 		"interactive": {sqlExpr: "m.interactive", aliasedExpr: "m.interactive as interactive"},
 		"edited":      {sqlExpr: "m.edited", aliasedExpr: "m.edited as edited", filterExpr: "m.edited"},
 		"deleted_at":  {sqlExpr: "m.deleted_at", aliasedExpr: "m.deleted_at as deleted_at", sortable: true, filterExpr: "m.deleted_at"},
+
+		"conversation_id": {sqlExpr: "m.conversation_id", aliasedExpr: "m.conversation_id as conversation_id", filterExpr: "m.conversation_id"},
 
 		"documents": {aliasedExpr: `(
 			select jsonb_agg(jsonb_build_object(

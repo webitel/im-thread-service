@@ -50,16 +50,17 @@ type (
 	}
 
 	HistoryMessageInputDTO struct {
-		DomainID  int
-		Fields    []string
-		IDs       uuid.UUIDs
-		ThreadIDs uuid.UUIDs
-		SenderIDs uuid.UUIDs
-		Types     []int
-		Cursor    *HistoryMessageCursor
-		Sort      string
-		Size      int
-		CallerID  uuid.UUID
+		DomainID       int
+		Fields         []string
+		IDs            uuid.UUIDs
+		ThreadIDs      uuid.UUIDs
+		SenderIDs      uuid.UUIDs
+		Types          []int
+		Cursor         *HistoryMessageCursor
+		Sort           string
+		ConversationID uuid.UUID
+		Size           int
+		CallerID       uuid.UUID
 		// SystemCall skips the thread membership check; DomainID is then required.
 		SystemCall bool
 		// SystemMessageAllowListTypes: nil = not restricted (no-op); non-nil
