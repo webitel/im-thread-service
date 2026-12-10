@@ -3,6 +3,7 @@ package queryobject
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -383,4 +384,45 @@ func TestWithFields_DefaultsIncludeFailures(t *testing.T) {
 	t.Parallel()
 
 	assert.Contains(t, NewMessageHistoryQuery().WithFields(nil).fields, "failures")
+}
+
+func TestMessageHistoryQuery_WithConversationFilter(t *testing.T) {
+	t.Parallel()
+
+	threadID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	conversationID := uuid.MustParse("22222222-2222-2222-2222-222222222222")
+
+	tests := []struct {
+		name           string
+		conversationID uuid.UUID
+		wantFilter     bool
+	}{
+		{name: "conversation keeps only its messages", conversationID: conversationID, wantFilter: true},
+		{name: "no conversation reads the whole thread", conversationID: uuid.Nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			sql, args, err := NewMessageHistoryQuery().
+				WithFields([]string{"id", "conversation_id"}).
+				WithThreadIDsFilter(threadID).
+				WithConversationFilter(tt.conversationID).
+				ToSQL()
+			require.NoError(t, err)
+
+			assert.Contains(t, sql, "SELECT id, conversation_id FROM")
+			assert.Equal(t, tt.wantFilter, strings.Contains(sql, "conversation_id = $"))
+			assert.Equal(t, tt.wantFilter, slices.Contains(args, any(tt.conversationID.String())))
+		})
+	}
+}
+
+func TestMessageHistoryQuery_DefaultFieldsCarryConversation(t *testing.T) {
+	t.Parallel()
+
+	sql, _, err := NewMessageHistoryQuery().ToSQL()
+	require.NoError(t, err)
+	assert.Contains(t, sql, "conversation_id")
 }
