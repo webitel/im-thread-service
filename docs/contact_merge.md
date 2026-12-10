@@ -1,0 +1,113 @@
+# Contact merge: thread hand-over (`MergeContactThreads`)
+
+`ThreadManagement.MergeContactThreads` is step 2 of the gateway's
+`Account.LinkIdentity` orchestration (WMSG-497): an anonymous widget guest
+(source contact) logged in on the customer site and was linked to the
+authenticated customer contact (target). Contacts are not merged; the guest's
+threads are handed over to the target, and the target's older direct threads
+with the same bot are absorbed into them.
+
+Service-to-service only: not exposed by the gateway's public API. The server
+does no per-call authorization; like every internal RPC it trusts its network,
+and client certificates are verified only when `service.conn.verify_certs`
+(mTLS) is enabled. The end-user JWT payload the gateway propagates
+(`x-jwt-payload`) is accepted but dropped from the context, so no event or
+provider call made by the merge carries it. Idempotent and safe to retry.
+
+Code: `internal/service/thread_merge.go`, store
+`internal/store/postgres/thread_merge_store.go`, migration
+`migrations/20261209120000_create_thread_merge.sql`.
+
+## Hand-over (one transaction per source thread)
+
+For every owner, non-bot membership of the source (`ThreadMergeStore.ListSources`):
+
+1. Find the target's live direct threads (owner, non-bot) with the survivor's
+   owner bot as an active member (`ListAbsorbable`); lock the survivor and
+   them in one pass in id order (`ThreadStore.LockForUpdate`), re-read under
+   the locks. If the set grew meanwhile, the transaction rolls back and re-runs
+   with the grown set locked up front (3 attempts; on the last one late
+   arrivals are left for a later merge), so locks are never taken out of order.
+2. Source no longer an active member and target is → `already_done`
+   (absorbed ids from `thread_merge`), nothing is written.
+3. Target not a member yet → create its membership as a copy of the source's:
+   same role / via / permissions / title, `invited_by = null` (the target is
+   the thread's customer for conversations), read/delivered horizons and
+   unread counter (`CopyMemberState`), the source's tags (`CopyTags`).
+4. Soft-delete the source membership, `leave_reason = 'identity_linked'`;
+   drop its tags (`ThreadTagHooks.OnMemberLeft`).
+5. Absorb each target thread (below).
+6. System message `identity_linked` in the survivor (below), `member.left`
+   for the source, `member.joined` for the target (only when created in 3).
+
+The survivor is the same thread: `thread_id` and the bot flow
+(flow_manager session `thread_id.bot_sub`) continue. After commit: system
+messages go to the providers, `ContactIdentification.IdentifyNewThread(survivor)`.
+
+No `member_removed` / `transferred` message is written in the survivor:
+call_center cancels the client session on those.
+
+## Absorbing a target thread
+
+1. Empty the whole bot control stack (every entry popped with `client_leave`)
+   and clear the controller. Only the active controller gets
+   `bot.control.released` (`client_leave`); unlike `/close`, no bot below it
+   is granted control, so no flow starts in the closed thread.
+2. Close the open conversation with reason `thread_merged`.
+3. Copy the target's tags to the survivor; soft-delete the target's membership
+   with `leave_reason = 'thread_merged'`.
+4. System message `thread_merged` + `member.left` anchored to it. No
+   `member_removed` is written: `thread_merged` already says why the target
+   left, and a "Member removed" line authored by the target itself would only
+   add noise to the merged history. call_center ends the absorbed thread's
+   session on `thread_merged` (where `absorbed_thread_id` equals the thread).
+5. Fold data into the survivor without overriding it (`MergeThreadData`):
+   thread variables only for missing keys, `crm_contact_id`/`crm_contact_source`
+   only when the survivor has no binding, union of CRM contact candidates.
+6. Row in `im_thread.thread_merge`; outbox event `thread.merged.v1`.
+
+Group threads are never absorbed. Operators of the absorbed thread stay members.
+
+An absorbed thread is read-only for every member left in it (bot, operator):
+`ResolveThread` skips threads with a `thread_merge` row as `absorbed_thread_id`,
+so a send addressed to the absorbed `thread_id` fails with `PermissionDenied`
+("member isn't part of the thread"). Otherwise such a message would reach no
+customer yet show up in the survivor's merged history. A send of the target
+contact to the bot by peer resolves to the survivor, the only thread they are
+still a member of.
+
+## Events and system messages
+
+| What | Where | Payload |
+|---|---|---|
+| `message.created`, system `identity_linked` | survivor, `im_message.<thread_id>.message.created.v1` | body `Anonymous user logged in as <target_name>`; author = target contact / its new membership; `to` = every active member, bots included. Metadata (all strings): `source_member_id`, `source_contact_id`, `source_sub`, `source_iss`, `target_member_id`, `target_contact_id`, `target_sub`, `target_iss`, `target_name`, `absorbed_thread_ids` (comma-separated), `app_id` |
+| `member.left` | survivor, `im_thread.<thread_id>.member.<source_contact_id>.left.v1` | `system.type = identity_linked`, metadata as above + `leave_reason = identity_linked` |
+| `member.joined` | survivor, `im_thread.<thread_id>.member.<target_contact_id>.joined.v1` | `system.type = identity_linked` |
+| `bot.control.released` | absorbed | reason `client_leave`, active controller only, `next_member_id` empty; no `bot.control.granted` |
+| `message.created`, system `thread_merged` | absorbed | metadata `survivor_thread_id`, `absorbed_thread_id` |
+| `member.left` | absorbed | anchored to the `thread_merged` message; `system.type = thread_merged`, metadata `survivor_thread_id`, `absorbed_thread_id`, `removed_member_id`, `leave_reason = thread_merged` |
+| `im.thread.thread.merged` | `im_thread.<absorbed_thread_id>.thread.merged.v1` on `im_message.events` | `survivor_thread_id`, `absorbed_thread_id`, `domain_id`, `contact_id` (target), `participants` (absorbed members before the merge), `occurred_at` (RFC 3339) |
+
+`thread.merged.v1` is not journaled (not part of `GetUpdates`).
+
+## History
+
+`SearchThreadMessagesHistory` and `SearchMessages` expand the thread filter
+recursively through `thread_merge` (absorbed → survivor chains; `UNION` stops
+on cycles). Messages of absorbed threads keep their own `thread_id` and `seq`
+and carry `HistoryMessage.origin_thread_id` when their thread is not one of
+the requested ones.
+
+Implemented semantics of `origin_thread_id` (the proto comment reads as if
+`thread_id` were rewritten to the survivor; it is not): for a message of an
+absorbed thread, `thread_id` = `origin_thread_id` = the absorbed thread it was
+posted in; for a message of the requested thread, `origin_thread_id` is empty.
+A client shows a message whose `origin_thread_id` is set in the requested
+(survivor) window. They are read-only: reactions, edit and reply are
+not supported on them. The caller check of the history read is unchanged
+(member of the requested thread).
+
+## ResolveThread
+
+`ThreadStore.ResolveThread` orders candidates deterministically (thread with
+an open conversation first, then newest `updated_at`) before `limit 1`.
