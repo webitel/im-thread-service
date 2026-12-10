@@ -61,6 +61,7 @@ func MapSearchMessageHistoryRequest2HistoryMessageInputDTO(mhr *impb.SearchMessa
 		DomainID:                    int(mhr.GetDomainId()),
 		CallerID:                    utils.IDsParser(mhr.GetCallerId()),
 		SystemCall:                  mhr.GetSystemCall(),
+		ConversationID:              utils.IDsParser(mhr.GetConversationId()),
 		SystemMessageAllowListTypes: systemMessageAllowListTypes(mhr.GetSystemMessageAllowList()),
 	}
 }
@@ -185,6 +186,10 @@ func mapHistoryMessage(m *model.Message, callerID uuid.UUID) *impb.HistoryMessag
 		CreatedAt: max(m.CreatedAt.UnixMilli(), 0),
 		UpdatedAt: max(m.UpdatedAt.UnixMilli(), 0),
 		Seq:       m.Seq,
+	}
+
+	if m.ConversationID != nil {
+		out.ConversationId = m.ConversationID.String()
 	}
 
 	out.RevisionCount = m.RevisionCount

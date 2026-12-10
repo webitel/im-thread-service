@@ -8,7 +8,14 @@ import (
 
 	"github.com/webitel/webitel-go-kit/pkg/errors"
 
+	"github.com/webitel/im-thread-service/internal/domain/model"
+	"github.com/webitel/im-thread-service/internal/service/dto"
 	"github.com/webitel/im-thread-service/internal/store"
+)
+
+const (
+	defaultConversationPageSize = 20
+	maxConversationPageSize     = 100
 )
 
 type Conversation struct {
@@ -49,4 +56,51 @@ func (c *Conversation) Begin(
 	}
 
 	return conversationID, nil
+}
+
+func (c *Conversation) List(ctx context.Context, in *dto.ListConversationsInput) ([]*model.Conversation, bool, error) {
+	const op = "service.conversation.list"
+
+	if in == nil || in.ThreadID == uuid.Nil {
+		return nil, false, errors.InvalidArgument("thread_id is required", errors.WithID(op))
+	}
+
+	if in.SystemCall && in.DomainID <= 0 {
+		return nil, false, errors.InvalidArgument("domain is required", errors.WithID(op))
+	}
+
+	if !in.SystemCall {
+		if in.CallerID == uuid.Nil {
+			return nil, false, errors.InvalidArgument("caller identity is required", errors.WithID(op))
+		}
+
+		ok, err := c.uow.ThreadPreviews().CanRead(ctx, in.ThreadID, in.CallerID, in.DomainID)
+		if err != nil {
+			return nil, false, err
+		}
+
+		if !ok {
+			return nil, false, errThreadNotReadable(op + ".not_allowed")
+		}
+	}
+
+	size := in.Size
+	if size <= 0 {
+		size = defaultConversationPageSize
+	}
+
+	size = min(size, maxConversationPageSize)
+	page := max(in.Page, 1)
+
+	convs, err := c.uow.Conversations().List(ctx, in.ThreadID, in.DomainID, (page-1)*size, size+1)
+	if err != nil {
+		return nil, false, err
+	}
+
+	next := len(convs) > size
+	if next {
+		convs = convs[:size]
+	}
+
+	return convs, next, nil
 }

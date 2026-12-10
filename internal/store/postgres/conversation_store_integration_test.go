@@ -381,3 +381,54 @@ func TestBeginConversation_UnknownThreadOrDomain_Integration(t *testing.T) {
 	_, err = f.s.BeginConversation(f.ctx, f.th.id, f.owner, uuid.Nil, f.domainID-1)
 	require.ErrorIs(t, err, store.ErrBeginConversationNil, "another domain")
 }
+
+func TestConversationStore_List_Integration(t *testing.T) {
+	tx := rolledBackTx(t)
+	ctx := t.Context()
+	th := newITThread(t, tx, uuid.New())
+	other := newITThread(t, tx, uuid.New())
+	s := NewConversationStore(tx)
+	domainID := int(itDomainID)
+
+	ids := make([]uuid.UUID, 0, 3)
+	for range 3 {
+		c, err := s.Open(ctx, &model.Conversation{ThreadID: th.id, DomainID: domainID})
+		require.NoError(t, err)
+
+		_, err = s.Close(ctx, c.ID, domainID, model.ConversationCloseReasonFlowEnd)
+		require.NoError(t, err)
+
+		ids = append(ids, c.ID)
+	}
+
+	_, err := s.Open(ctx, &model.Conversation{ThreadID: other.id, DomainID: domainID})
+	require.NoError(t, err)
+
+	listIDs := func(convs []*model.Conversation) []uuid.UUID {
+		out := make([]uuid.UUID, 0, len(convs))
+		for _, c := range convs {
+			out = append(out, c.ID)
+		}
+
+		return out
+	}
+
+	all, err := s.List(ctx, th.id, domainID, 0, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{ids[2], ids[1], ids[0]}, listIDs(all), "newest first, other threads excluded")
+	require.NotNil(t, all[0].CloseReason)
+	assert.Equal(t, model.ConversationCloseReasonFlowEnd, *all[0].CloseReason)
+	assert.NotNil(t, all[0].ClosedAt)
+
+	page, err := s.List(ctx, th.id, domainID, 1, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{ids[1]}, listIDs(page))
+
+	anyDomain, err := s.List(ctx, th.id, 0, 0, 10)
+	require.NoError(t, err)
+	assert.Len(t, anyDomain, 3, "domain 0 does not filter")
+
+	otherDomain, err := s.List(ctx, th.id, domainID+1, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, otherDomain)
+}

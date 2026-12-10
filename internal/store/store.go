@@ -332,6 +332,8 @@ type ConversationStore interface {
 	// Close closes an open conversation and returns it; ErrConversationNotFound
 	// when it is already closed or not in the domain.
 	Close(ctx context.Context, id uuid.UUID, domainID int, reason model.ConversationCloseReason) (*model.Conversation, error)
+	// List returns the thread's conversations, newest first.
+	List(ctx context.Context, threadID uuid.UUID, domainID, offset, limit int) ([]*model.Conversation, error)
 
 	BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error)
 }

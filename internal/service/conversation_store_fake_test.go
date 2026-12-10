@@ -1,7 +1,9 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -89,6 +91,33 @@ func (f *fakeConversationStore) FindOpen(_ context.Context, threadID uuid.UUID, 
 	}
 
 	return nil, store.ErrConversationNotFound
+}
+
+func (f *fakeConversationStore) List(_ context.Context, threadID uuid.UUID, domainID, offset, limit int) ([]*model.Conversation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	var out []*model.Conversation
+	for _, c := range f.conv {
+		if c.ThreadID == threadID && (domainID == 0 || c.DomainID == domainID) {
+			cp := *c
+			out = append(out, &cp)
+		}
+	}
+
+	slices.SortFunc(out, func(a, b *model.Conversation) int {
+		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+			return c
+		}
+
+		return bytes.Compare(b.ID[:], a.ID[:])
+	})
+
+	if offset >= len(out) {
+		return nil, nil
+	}
+
+	return out[offset:min(offset+limit, len(out))], nil
 }
 
 func (f *fakeConversationStore) Get(_ context.Context, id uuid.UUID, domainID int) (*model.Conversation, error) {
@@ -213,6 +242,10 @@ func (noConversationStore) FindOpen(context.Context, uuid.UUID, int) (*model.Con
 
 func (noConversationStore) Get(context.Context, uuid.UUID, int) (*model.Conversation, error) {
 	return nil, store.ErrConversationNotFound
+}
+
+func (noConversationStore) List(context.Context, uuid.UUID, int, int, int) ([]*model.Conversation, error) {
+	return nil, nil
 }
 
 func (noConversationStore) Close(context.Context, uuid.UUID, int, model.ConversationCloseReason) (*model.Conversation, error) {
