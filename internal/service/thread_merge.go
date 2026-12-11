@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -338,6 +339,16 @@ func (t *ThreadManagementService) isOperator(ctx context.Context, contactID uuid
 	return ok
 }
 
+// mergeDomainID32 narrows the domain id to the int32 of the message and
+// event contracts; fails instead of silently wrapping.
+func mergeDomainID32(domainID int) (int32, error) {
+	if domainID < math.MinInt32 || domainID > math.MaxInt32 {
+		return 0, errors.InvalidArgument("domain id is out of int32 range", errors.WithID(errIDMergeContactThreads))
+	}
+
+	return int32(domainID), nil
+}
+
 // lockThreads row-locks the threads not locked yet, in id order.
 func lockThreads(ctx context.Context, uow store.UnitOfWork, locked map[uuid.UUID]bool, ids []uuid.UUID) error {
 	pending := make([]uuid.UUID, 0, len(ids))
@@ -413,6 +424,11 @@ func (t *ThreadManagementService) absorbThread(ctx context.Context, uow store.Un
 		domainID = req.DomainID
 	}
 
+	domainID32, err := mergeDomainID32(domainID)
+	if err != nil {
+		return nil, false, err
+	}
+
 	// Stop every bot of the thread: flow_manager ends the session on client_leave.
 	if err = t.stopBotControl(ctx, uow, absorbedID, member.ID, domainID); err != nil {
 		return nil, false, err
@@ -460,7 +476,7 @@ func (t *ThreadManagementService) absorbThread(ctx context.Context, uow store.Un
 	merged, err := t.sendThreadSystemMessage(ctx, uow, &model.Message{
 		IdempotencyKey: uuid.NewString(),
 		ThreadID:       absorbedID,
-		DomainID:       int32(domainID),
+		DomainID:       domainID32,
 		To:             receivers,
 		Type:           model.MessageTypeSystem,
 		Body:           "Conversation continued in another thread",
@@ -487,7 +503,7 @@ func (t *ThreadManagementService) absorbThread(ctx context.Context, uow store.Un
 	if err = t.publishMemberEvent(ctx, uow, &event.MemberLeft{
 		MessageID:  merged.ID,
 		ThreadID:   absorbedID,
-		DomainID:   int32(domainID),
+		DomainID:   domainID32,
 		ContactID:  req.TargetContactID,
 		OccurredAt: merged.CreatedAt,
 		System:     event.NewSystemPayload(threadMergedSystemMessageType, leftMetadata),
@@ -517,7 +533,7 @@ func (t *ThreadManagementService) absorbThread(ctx context.Context, uow store.Un
 	mergedEvent := &event.ThreadMerged{
 		SurvivorThreadID: survivorID,
 		AbsorbedThreadID: absorbedID,
-		DomainID:         int32(domainID),
+		DomainID:         domainID32,
 		ContactID:        req.TargetContactID,
 		OccurredAt:       time.Now().UTC(),
 		Participants:     participants,
@@ -626,10 +642,15 @@ func (t *ThreadManagementService) sendIdentityLinkedSystemMessage(
 		domainID = req.DomainID
 	}
 
+	domainID32, err := mergeDomainID32(domainID)
+	if err != nil {
+		return nil, err
+	}
+
 	saved, err := t.sendThreadSystemMessage(ctx, uow, &model.Message{
 		IdempotencyKey: uuid.NewString(),
 		ThreadID:       source.ThreadID,
-		DomainID:       int32(domainID),
+		DomainID:       domainID32,
 		To:             receivers,
 		Type:           model.MessageTypeSystem,
 		Body:           body,
@@ -662,7 +683,7 @@ func (t *ThreadManagementService) sendIdentityLinkedSystemMessage(
 	if err = t.publishMemberEvent(ctx, uow, &event.MemberLeft{
 		MessageID:  saved.ID,
 		ThreadID:   source.ThreadID,
-		DomainID:   int32(domainID),
+		DomainID:   domainID32,
 		ContactID:  req.SourceContactID,
 		OccurredAt: saved.CreatedAt,
 		System:     event.NewSystemPayload(identityLinkedSystemMessageType, leftMetadata),
@@ -674,7 +695,7 @@ func (t *ThreadManagementService) sendIdentityLinkedSystemMessage(
 		if err = t.publishMemberEvent(ctx, uow, &event.MemberJoined{
 			MessageID:  saved.ID,
 			ThreadID:   source.ThreadID,
-			DomainID:   int32(domainID),
+			DomainID:   domainID32,
 			ContactID:  req.TargetContactID,
 			OccurredAt: saved.CreatedAt,
 			System:     event.NewSystemPayload(identityLinkedSystemMessageType, metadata),
