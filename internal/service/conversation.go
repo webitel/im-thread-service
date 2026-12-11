@@ -40,7 +40,7 @@ func (c *Conversation) Begin(
 		domainID,
 	)
 	if err != nil {
-		if errors.Is(err, store.ErrBeginConversationNil) {
+		if errors.Is(err, store.ErrConversationBeginNil) {
 			c.log.WarnContext(
 				ctx,
 				"empty conversation for thread",
@@ -103,4 +103,64 @@ func (c *Conversation) List(ctx context.Context, in *dto.ListConversationsInput)
 	}
 
 	return convs, next, nil
+}
+
+func (c *Conversation) ReportFlowLost(ctx context.Context, threadID, memberID, conversationID string) error {
+	return c.uow.WithinTransaction(ctx, func(ctx context.Context, uow store.UnitOfWork) error {
+		conversation, err := uow.Conversations().ReportFlowLost(ctx, threadID, memberID, conversationID)
+		if err != nil {
+			if errors.Is(err, store.ErrConversationFlowLostNoRows) {
+				c.log.InfoContext(
+					ctx,
+					"zero conversations closed during flow lost",
+					slog.Any("error", err),
+					slog.String("conversation_id", conversationID),
+					slog.String("member_id", memberID),
+					slog.String("thread_id", threadID),
+				)
+
+				return nil
+			}
+
+			return err
+		}
+
+		closedEvent := conversation.ClosedEventV1()
+
+		if err := uow.Outbox().Publish(ctx, closedEvent.Topic(), closedEvent); err != nil {
+			return err
+		}
+
+		return nil
+	})
+}
+
+func (c *Conversation) BatchReportFlowLost(ctx context.Context, batch []*model.ConversationFlowLost) error {
+	if len(batch) == 0 {
+		c.log.InfoContext(ctx, "received zero length report flow lost batch request, returning")
+
+		return nil
+	}
+
+	return c.uow.WithinTransaction(ctx, func(ctx context.Context, uow store.UnitOfWork) error {
+		closed, err := uow.Conversations().BatchReportFlowLost(ctx, batch)
+		if err != nil {
+			return err
+		}
+
+		for _, cl := range closed {
+			e := cl.ClosedEventV1()
+
+			if err := uow.Outbox().Publish(ctx, e.Topic(), e); err != nil {
+				c.log.ErrorContext(
+					ctx,
+					"saving closed conversation for outbox publications",
+					slog.Any("error", err),
+					slog.String("conversation_id", cl.ID.String()),
+				)
+			}
+		}
+
+		return nil
+	})
 }

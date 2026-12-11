@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/webitel/im-thread-service/internal/domain/event"
 )
 
 type ConversationCloseReason string
@@ -31,6 +33,31 @@ type Conversation struct {
 	CloseReason *ConversationCloseReason `json:"close_reason" db:"close_reason"`
 	// FlowEndedAt is set when the owner flow ended while someone still held the conversation.
 	FlowEndedAt *time.Time `json:"flow_ended_at" db:"flow_ended_at"`
+}
+
+func (c *Conversation) ClosedEventV1() *event.ConversationClosed {
+	var (
+		occuredAt   time.Time
+		closeReason = new(string)
+	)
+
+	if c.CloseReason != nil {
+		r := string(*c.CloseReason)
+
+		closeReason = &r
+	}
+
+	if c.ClosedAt != nil {
+		occuredAt = *c.ClosedAt
+	}
+
+	return &event.ConversationClosed{
+		ConversationID: c.ID,
+		ThreadID:       c.ThreadID,
+		DomainID:       int64(c.DomainID),
+		Reason:         *closeReason,
+		OccurredAt:     occuredAt,
+	}
 }
 
 func (c *Conversation) IsOpen() bool {
@@ -64,4 +91,10 @@ func (t *ConversationThread) SenderIsCustomer() bool {
 
 func (t *ConversationThread) SenderIsAgent() bool {
 	return t.SenderRole != nil && IsAgent(t.SenderIsBot, *t.SenderRole)
+}
+
+type ConversationFlowLost struct {
+	ConversationID string
+	MemberID       string
+	ThreadID       string
 }
