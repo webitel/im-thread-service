@@ -54,7 +54,7 @@ func openConversation(ctx context.Context, uow store.UnitOfWork, thread *model.C
 	opened := &event.ConversationOpened{
 		ConversationID: conv.ID,
 		ThreadID:       conv.ThreadID,
-		DomainID:       domainID,
+		DomainID:       int64(domainID),
 		OccurredAt:     conv.CreatedAt,
 	}
 

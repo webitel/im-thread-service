@@ -208,9 +208,14 @@ func (s *conversationStore) BeginConversation(
 	ctx context.Context,
 	threadID, memberID, startMessageID uuid.UUID,
 	domainID int64,
-) (uuid.UUID, error) {
+) (*model.Conversation, error) {
 	const stmt = `
-		select im_thread.begin_conversation(
+		select
+			"id",
+			"domain_id",
+			"created_at",
+			"thread_id"
+		from "im_thread"."begin_conversation"(
 			@ThreadID::uuid,
 			@DomainID::bigint,
 			@MemberID::uuid,
@@ -224,27 +229,31 @@ func (s *conversationStore) BeginConversation(
 		"StartMessageID": nilIfZeroUUID(startMessageID),
 	})
 	if err != nil {
-		return uuid.Nil, werrors.Internal(
+		return nil, werrors.Internal(
 			"beginning conversation",
 			werrors.WithCause(err),
 			werrors.WithID("postgres.conversation_store.begin_conversation.query"),
 		)
 	}
 
-	result, err := pgx.CollectOneRow(rows, pgx.RowTo[uuid.NullUUID])
+	result, err := pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByNameLax[model.Conversation])
 	if err != nil {
-		return uuid.Nil, werrors.Internal(
+		if werrors.Is(err, pgx.ErrNoRows) {
+			return nil, werrors.Wrap(
+				store.ErrConversationBeginNil,
+				werrors.WithCause(err),
+				werrors.WithID("postgres.conversation_store.begin_conversation.no_rows"),
+			)
+		}
+
+		return nil, werrors.Internal(
 			"collecting beginned conversation id",
 			werrors.WithCause(err),
 			werrors.WithID("postgres.conversation_store.begin_conversation.collect"),
 		)
 	}
 
-	if !result.Valid {
-		return uuid.Nil, werrors.Wrap(store.ErrConversationBeginNil, werrors.WithID("postgres.conversation_store.begin_conversation.null_response"))
-	}
-
-	return result.UUID, nil
+	return result, nil
 }
 
 func (s *conversationStore) ReportFlowLost(

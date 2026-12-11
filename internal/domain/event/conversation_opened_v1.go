@@ -13,7 +13,7 @@ const ConversationOpenedEvent = "im.thread.conversation.opened"
 type ConversationOpened struct {
 	ConversationID uuid.UUID `json:"conversation_id"`
 	ThreadID       uuid.UUID `json:"thread_id"`
-	DomainID       int32     `json:"domain_id"`
+	DomainID       int64     `json:"domain_id"`
 	OccurredAt     time.Time `json:"occurred_at"`
 }
 

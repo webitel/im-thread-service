@@ -35,7 +35,7 @@ func (f *fakeConversationStore) ReportFlowLost(ctx context.Context, threadID, me
 }
 
 // BeginConversation implements [store.ConversationStore].
-func (f *fakeConversationStore) BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error) {
+func (f *fakeConversationStore) BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (*model.Conversation, error) {
 	panic("unimplemented")
 }
 
@@ -261,7 +261,7 @@ func (n noConversationStore) ReportFlowLost(ctx context.Context, threadID, membe
 }
 
 // BeginConversation implements [store.ConversationStore].
-func (n noConversationStore) BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error) {
+func (n noConversationStore) BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (*model.Conversation, error) {
 	panic("unimplemented")
 }
 

@@ -32,30 +32,43 @@ func (c *Conversation) Begin(
 	threadID, memberID, startMessageID uuid.UUID,
 	domainID int64,
 ) (uuid.UUID, error) {
-	conversationID, err := c.uow.Conversations().BeginConversation(
-		ctx,
-		threadID,
-		memberID,
-		startMessageID,
-		domainID,
-	)
-	if err != nil {
-		if errors.Is(err, store.ErrConversationBeginNil) {
-			c.log.WarnContext(
-				ctx,
-				"empty conversation for thread",
-				slog.String("thread_id", threadID.String()),
-				slog.String("member_id", memberID.String()),
-				slog.Any("error", err),
-			)
+	var conversationID uuid.UUID
 
-			return uuid.Nil, nil
+	err := c.uow.WithinTransaction(ctx, func(ctx context.Context, uow store.UnitOfWork) error {
+		conversation, err := uow.Conversations().BeginConversation(
+			ctx,
+			threadID,
+			memberID,
+			startMessageID,
+			domainID,
+		)
+		if err != nil {
+			if errors.Is(err, store.ErrConversationBeginNil) {
+				c.log.WarnContext(
+					ctx,
+					"empty conversation for thread",
+					slog.String("thread_id", threadID.String()),
+					slog.String("member_id", memberID.String()),
+					slog.Any("error", err),
+				)
+
+				return nil
+			}
+
+			return err
 		}
 
-		return uuid.Nil, err
-	}
+		conversationID = conversation.ID
 
-	return conversationID, nil
+		e := conversation.OpenedEventV1()
+		if err := uow.Outbox().Publish(ctx, e.Topic(), e); err != nil {
+			return err
+		}
+
+		return nil
+	})
+
+	return conversationID, err
 }
 
 func (c *Conversation) List(ctx context.Context, in *dto.ListConversationsInput) ([]*model.Conversation, bool, error) {

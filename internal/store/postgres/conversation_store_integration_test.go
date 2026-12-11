@@ -160,7 +160,13 @@ func newBeginFixture(t *testing.T) *beginFixture {
 }
 
 func (f *beginFixture) begin(member, start uuid.UUID) (uuid.UUID, error) {
-	return f.s.BeginConversation(f.ctx, f.th.id, member, start, f.domainID)
+	conv, err := f.s.BeginConversation(f.ctx, f.th.id, member, start, f.domainID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	return conv.ID, nil
+	// return f.s.BeginConversation(f.ctx, f.th.id, member, start, f.domainID)
 }
 
 func (f *beginFixture) openConv(t *testing.T) uuid.UUID {
@@ -306,7 +312,7 @@ func TestBeginConversation_TemporaryBotNoOpenConversation_Integration(t *testing
 	f := newBeginFixture(t)
 
 	_, err := f.begin(f.temp, uuid.Nil)
-	require.ErrorIs(t, err, store.ErrBeginConversationNil)
+	require.ErrorIs(t, err, store.ErrConversationBeginNil)
 	assert.Equal(t, 0, f.openCount(t), "a temporary bot never opens a conversation")
 }
 
@@ -373,10 +379,10 @@ func TestBeginConversation_UnknownThreadOrDomain_Integration(t *testing.T) {
 	f.openConv(t)
 
 	_, err := f.s.BeginConversation(f.ctx, uuid.New(), f.owner, uuid.Nil, f.domainID)
-	require.ErrorIs(t, err, store.ErrBeginConversationNil, "unknown thread")
+	require.ErrorIs(t, err, store.ErrConversationBeginNil, "unknown thread")
 
 	_, err = f.s.BeginConversation(f.ctx, f.th.id, f.owner, uuid.Nil, f.domainID-1)
-	require.ErrorIs(t, err, store.ErrBeginConversationNil, "another domain")
+	require.ErrorIs(t, err, store.ErrConversationBeginNil, "another domain")
 }
 
 func TestConversationStore_List_Integration(t *testing.T) {

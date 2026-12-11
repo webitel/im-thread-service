@@ -325,7 +325,7 @@ type ConversationStore interface {
 	// List returns the thread's conversations, newest first.
 	List(ctx context.Context, threadID uuid.UUID, domainID, offset, limit int) ([]*model.Conversation, error)
 
-	BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error)
+	BeginConversation(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (*model.Conversation, error)
 
 	ReportFlowLost(ctx context.Context, threadID, memberID, conversationID string) (*model.Conversation, error)
 	BatchReportFlowLost(ctx context.Context, batch []*model.ConversationFlowLost) ([]*model.Conversation, error)

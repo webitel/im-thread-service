@@ -37,6 +37,15 @@ type Conversation struct {
 	FlowEndedAt *time.Time `json:"flow_ended_at" db:"flow_ended_at"`
 }
 
+func (c *Conversation) OpenedEventV1() *event.ConversationOpened {
+	return &event.ConversationOpened{
+		ConversationID: c.ID,
+		ThreadID:       c.ThreadID,
+		DomainID:       int64(c.DomainID),
+		OccurredAt:     c.CreatedAt,
+	}
+}
+
 func (c *Conversation) ClosedEventV1() *event.ConversationClosed {
 	var (
 		occuredAt   time.Time
