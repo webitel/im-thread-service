@@ -27,7 +27,7 @@ func closeConversation(ctx context.Context, uow store.UnitOfWork, id uuid.UUID, 
 	closed := &event.ConversationClosed{
 		ConversationID: conv.ID,
 		ThreadID:       conv.ThreadID,
-		DomainID:       int32(conv.DomainID), //nolint:gosec // G115: domain ids reach the service as int32 proto fields
+		DomainID:       int64(conv.DomainID), //nolint:gosec // G115: domain ids reach the service as int32 proto fields
 		Reason:         string(reason),
 		OccurredAt:     *conv.ClosedAt,
 	}

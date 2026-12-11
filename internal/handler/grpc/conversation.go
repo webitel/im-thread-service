@@ -14,6 +14,8 @@ import (
 
 type ConversationLifecycler interface {
 	Begin(ctx context.Context, threadID, memberID, startMessageID uuid.UUID, domainID int64) (uuid.UUID, error)
+	ReportFlowLost(ctx context.Context, threadID, memberID, conversationID string) error
+	BatchReportFlowLost(ctx context.Context, batch []*model.ConversationFlowLost) error
 }
 
 type ConversationLister interface {
@@ -66,12 +68,49 @@ func (s *ConversationServer) BeginConversation(
 		return nil, err
 	}
 
-	result := conversation.String()
-	if result == uuid.Nil.String() {
-		result = ""
+	result := ""
+	if conversation != uuid.Nil {
+		result = conversation.String()
 	}
 
 	return &impb.BeginConversationResponse{
 		ConversationId: result,
 	}, nil
+}
+
+func (s *ConversationServer) ReportFlowLost(
+	ctx context.Context,
+	in *impb.ReportFlowLostRequest,
+) (*impb.ReportFlowLostResponse, error) {
+	if err := s.lifecycle.ReportFlowLost(
+		ctx,
+		in.GetThreadId(),
+		in.GetMemberId(),
+		in.GetConversationId(),
+	); err != nil {
+		return nil, err
+	}
+
+	return &impb.ReportFlowLostResponse{}, nil
+}
+
+func (s *ConversationServer) BatchReportFlowLost(
+	ctx context.Context,
+	in *impb.BatchReportFlowLostRequest,
+) (*impb.BatchReportFlowLostResponse, error) {
+	batch := make([]*model.ConversationFlowLost, 0, len(in.GetRequests()))
+
+	for _, lost := range in.GetRequests() {
+		batch = append(batch, &model.ConversationFlowLost{
+			ConversationID: lost.GetConversationId(),
+			MemberID:       lost.GetMemberId(),
+			ThreadID:       lost.GetThreadId(),
+		})
+	}
+
+	if err := s.lifecycle.BatchReportFlowLost(ctx, batch); err != nil {
+		return nil, err
+	}
+
+	return &impb.BatchReportFlowLostResponse{}, nil
 }
