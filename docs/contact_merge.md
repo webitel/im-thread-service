@@ -36,7 +36,15 @@ For every owner, non-bot membership of the source (`ThreadMergeStore.ListSources
    unread counter (`CopyMemberState`), the source's tags (`CopyTags`).
 4. Soft-delete the source membership, `leave_reason = 'identity_linked'`;
    drop its tags (`ThreadTagHooks.OnMemberLeft`).
-5. Absorb each target thread (below).
+5. Absorb each target thread (below) — only when the survivor may absorb
+   (`survivorCanAbsorb`, checked under the survivor lock, which `AddMember`
+   takes too): it is a **direct** thread and its active members are only the
+   source, the target, bots and operators (contacts of the `webitel` issuer,
+   `ContactInfoProvider.IsOperator`, 500 ms per lookup). Any other member
+   (e.g. a contact the guest invited) or an unresolved one blocks absorption:
+   the survivor's merged history is readable by every member, so it would
+   expose the target's older threads. The membership is still handed over;
+   the target's threads stay as they are.
 6. System message `identity_linked` in the survivor (below), `member.left`
    for the source, `member.joined` for the target (only when created in 3).
 
@@ -66,7 +74,7 @@ call_center cancels the client session on those.
    only when the survivor has no binding, union of CRM contact candidates.
 6. Row in `im_thread.thread_merge`; outbox event `thread.merged.v1`.
 
-Group threads are never absorbed. Operators of the absorbed thread stay members.
+Group threads are never absorbed and never absorb (survivor). Operators of the absorbed thread stay members.
 
 An absorbed thread is read-only for every member left in it (bot, operator):
 `ResolveThread` skips threads with a `thread_merge` row as `absorbed_thread_id`,
