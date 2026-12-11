@@ -34,6 +34,7 @@ type fakeUnitOfWork struct {
 	referenceStore       store.ReferenceStore
 	candidateStore       store.ContactCandidateStore
 	conversationStore    store.ConversationStore
+	threadMergeStore     store.ThreadMergeStore
 }
 
 func (f fakeUnitOfWork) WithinTransaction(ctx context.Context, fn func(context.Context, store.UnitOfWork) error) error {
@@ -182,6 +183,10 @@ func (f fakeUnitOfWork) Conversations() store.ConversationStore {
 	}
 
 	return f.conversationStore
+}
+
+func (f fakeUnitOfWork) ThreadMerges() store.ThreadMergeStore {
+	return f.threadMergeStore
 }
 
 func (f fakeUnitOfWork) References() store.ReferenceStore {

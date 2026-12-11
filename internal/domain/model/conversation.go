@@ -21,6 +21,8 @@ const (
 	ConversationCloseReasonAgentLeave ConversationCloseReason = "agent_leave"
 	// ConversationCloseReasonFlowLost: the owner flow was lost (node restart, eviction) with no agent left.
 	ConversationCloseReasonFlowLost ConversationCloseReason = "flow_lost"
+	// ConversationCloseReasonThreadMerged: the thread was absorbed into another one by a contact merge.
+	ConversationCloseReasonThreadMerged ConversationCloseReason = "thread_merged"
 )
 
 // Conversation is one customer session of a thread; at most one is open at a time.

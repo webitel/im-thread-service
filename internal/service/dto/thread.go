@@ -187,6 +187,22 @@ type TransferThreadRequest struct {
 	Queue *model.QueueInfo
 }
 
+// MergeContactThreadsRequest hands the thread membership of a guest (source)
+// contact over to the authenticated (target) contact it was linked to.
+// Service-to-service only (gateway Account.LinkIdentity orchestration).
+type MergeContactThreadsRequest struct {
+	DomainID        int
+	SourceContactID uuid.UUID
+	TargetContactID uuid.UUID
+	SourceSub       string
+	SourceIss       string
+	TargetSub       string
+	TargetIss       string
+	// TargetName is the target's display name, shown in the identity_linked message.
+	TargetName string
+	AppID      string
+}
+
 func NewSearchThreadRequest(domainID int, kind model.ThreadKind, from, to *shared.Peer) *SearchThreadDialogRequest {
 	return &SearchThreadDialogRequest{
 		DomainID: domainID,

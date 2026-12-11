@@ -33,6 +33,15 @@ func errThreadNotReadable(id string) error {
 const (
 	memberTransferedSystemMessageType = "transferred"
 	memberTransferedLeaveReason       = "transferred"
+
+	// identityLinkedSystemMessageType is written in the survivor thread when a
+	// guest's membership is handed over to the authenticated contact it was
+	// linked to (MergeContactThreads). Deliberately not member_removed or
+	// transferred: call_center cancels the client session on those.
+	identityLinkedSystemMessageType = "identity_linked"
+	// threadMergedSystemMessageType is written in a thread absorbed into the
+	// survivor; metadata carries survivor_thread_id.
+	threadMergedSystemMessageType = "thread_merged"
 )
 
 type (
@@ -63,6 +72,8 @@ type (
 	ContactInfoProvider interface {
 		IsBot(ctx context.Context, contactID uuid.UUID, domainID int) (bool, error)
 		GetSub(ctx context.Context, contactID uuid.UUID, domainID int) (*int64, error)
+		// IsOperator reports whether the contact is a Webitel user (operator).
+		IsOperator(ctx context.Context, contactID uuid.UUID, domainID int) (bool, error)
 	}
 
 	ThreadEvent interface {

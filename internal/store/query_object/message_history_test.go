@@ -226,15 +226,23 @@ func TestMessageHistoryQuery_Around_SQL(t *testing.T) {
 	sql, args, err := aroundQuery(t, 50, 10).ToSQL()
 	require.NoError(t, err)
 
+	merged := func(n int) string {
+		return "thread_id=any(array(with recursive merged(id)as(select unnest($" + strconv.Itoa(n) + "::uuid[])union" +
+			" select m.absorbed_thread_id from " + ThreadMergeTable + " m join merged on m.survivor_thread_id=merged.id)" +
+			"select id from merged))"
+	}
+
 	assert.Equal(t, normalizeSQL(
-		"(SELECT body, id FROM "+MessageHistoryView+" WHERE thread_id IN ($1) AND ((id <= $2)) ORDER BY id DESC LIMIT 6)"+
+		"(SELECT body, id FROM "+MessageHistoryView+" WHERE "+merged(1)+" AND ((id <= $2)) ORDER BY id DESC LIMIT 6)"+
 			" UNION ALL "+
-			"(SELECT body, id FROM "+MessageHistoryView+" WHERE thread_id IN ($3) AND ((id > $4)) ORDER BY id ASC LIMIT 6)"+
+			"(SELECT body, id FROM "+MessageHistoryView+" WHERE "+merged(3)+" AND ((id > $4)) ORDER BY id ASC LIMIT 6)"+
 			" ORDER BY id DESC",
 	), normalizeSQL(sql))
 	assert.Equal(t, []any{
-		uuid.MustParse("11111111-1111-1111-1111-111111111111"), messageID(50),
-		uuid.MustParse("11111111-1111-1111-1111-111111111111"), messageID(50),
+		[]uuid.UUID{uuid.MustParse("11111111-1111-1111-1111-111111111111")},
+		messageID(50),
+		[]uuid.UUID{uuid.MustParse("11111111-1111-1111-1111-111111111111")},
+		messageID(50),
 	}, args)
 }
 
@@ -328,7 +336,7 @@ func TestMessageHistoryQuery_Around_PlaceholdersWithAllFilters(t *testing.T) {
 		ToSQL()
 	require.NoError(t, err)
 
-	branch := []any{caller, 2, 1, thread, uuid.UUIDs{thread}, caller, uuid.UUIDs{thread}, caller, 1, 4, 4, []string{"user_joined"}, messageID(50)}
+	branch := []any{caller, 2, 1, []uuid.UUID{thread}, uuid.UUIDs{thread}, caller, uuid.UUIDs{thread}, caller, 1, 4, 4, []string{"user_joined"}, messageID(50)}
 
 	assert.Equal(t, append(append([]any{}, branch...), branch...), args)
 

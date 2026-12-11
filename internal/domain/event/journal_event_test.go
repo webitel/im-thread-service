@@ -22,6 +22,7 @@ func TestJournalEventMembership(t *testing.T) {
 		{name: "thread created", event: &ThreadCreated{}, want: true},
 		{name: "message status changed", event: &MessageStatusChanged{}, want: true},
 		{name: "interactive callback", event: &InteractiveCallbackPayload{}, want: true},
+		{name: "thread merged", event: &ThreadMerged{}, want: false},
 	}
 
 	for _, tt := range tests {

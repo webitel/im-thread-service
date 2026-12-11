@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +23,7 @@ import (
 	infratls "github.com/webitel/im-thread-service/infra/tls"
 	"github.com/webitel/im-thread-service/infra/webitel"
 	"github.com/webitel/im-thread-service/internal/domain/model"
+	"github.com/webitel/im-thread-service/internal/domain/shared"
 )
 
 const (
@@ -243,6 +245,17 @@ func (c *Client) GetSub(ctx context.Context, contactID uuid.UUID, domainID int) 
 	_ = c.subCache.Set(ctx, key, subCached{sub: sub})
 
 	return sub, nil
+}
+
+// IsOperator reports whether the contact is a Webitel user (operator): issued
+// by the internal "webitel" issuer and not a bot. A missing contact is not.
+func (c *Client) IsOperator(ctx context.Context, contactID uuid.UUID, domainID int) (bool, error) {
+	identity, err := c.GetIdentity(ctx, contactID, domainID)
+	if err != nil {
+		return false, err
+	}
+
+	return identity != nil && !identity.IsBot && strings.EqualFold(identity.Issuer, shared.IssuerWebitel), nil
 }
 
 func (c *Client) GetIdentity(ctx context.Context, contactID uuid.UUID, domainID int) (*Identity, error) {

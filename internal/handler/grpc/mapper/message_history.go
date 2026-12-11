@@ -192,6 +192,10 @@ func mapHistoryMessage(m *model.Message, callerID uuid.UUID) *impb.HistoryMessag
 		out.ConversationId = m.ConversationID.String()
 	}
 
+	if m.OriginThreadID != nil {
+		out.OriginThreadId = m.OriginThreadID.String()
+	}
+
 	out.RevisionCount = m.RevisionCount
 
 	if m.IsDeleted() {

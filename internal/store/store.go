@@ -353,3 +353,38 @@ type ContactCandidateStore interface {
 	// newer one.
 	MarkChannelChecked(ctx context.Context, threadID uuid.UUID, domainID int, observedAt time.Time) error
 }
+
+// ThreadMergeStore keeps the bookkeeping of contact merges
+// (ThreadManagement.MergeContactThreads) and copies membership and thread
+// state from the merged side onto the surviving one. Writes expect the caller
+// to hold the row locks of the threads involved (ThreadStore.LockForUpdate).
+type ThreadMergeStore interface {
+	// ListSources returns the source contact's owner, non-bot memberships in
+	// domainID: the live ones and the ones an earlier merge already handed over
+	// to targetContactID (left with leave reason identity_linked while the
+	// target is an active member), ordered by thread id.
+	ListSources(ctx context.Context, domainID int, sourceContactID, targetContactID uuid.UUID) ([]*model.ThreadMergeSource, error)
+	// FindDialog returns the contact's active membership of the thread with
+	// permissions, settings, channel (via) and queue; nil when there is none.
+	FindDialog(ctx context.Context, threadID, contactID uuid.UUID) (*model.ThreadDialogExtended, error)
+	// ListAbsorbable returns the target contact's live direct threads (owner,
+	// non-bot membership) with the bot contact as an active member, other than
+	// survivorThreadID and not absorbed already, ordered by id.
+	ListAbsorbable(ctx context.Context, domainID int, survivorThreadID, targetContactID, botContactID uuid.UUID) ([]uuid.UUID, error)
+	// CopyMemberState copies the read/delivered horizons, the unread counter and
+	// the direct settings of one membership onto another.
+	CopyMemberState(ctx context.Context, fromDialogID, toDialogID uuid.UUID) error
+	// CopyTags adds the tags fromContactID has on fromThreadID to toContactID on
+	// toThreadID; tags the target already has are kept once.
+	CopyTags(ctx context.Context, fromThreadID, fromContactID, toThreadID, toContactID uuid.UUID) error
+	// MergeThreadData moves what the absorbed thread knows into the survivor
+	// without overriding it: thread variables only for keys the survivor
+	// lacks, the CRM contact only when the survivor has no binding, and the
+	// union of the CRM contact candidates.
+	MergeThreadData(ctx context.Context, absorbedThreadID, survivorThreadID uuid.UUID) error
+	// Record stores the merge; a thread already absorbed is left as it is.
+	Record(ctx context.Context, merge *model.ThreadMerge) error
+	// ListAbsorbed returns the threads absorbed into survivorThreadID for
+	// targetContactID, oldest first.
+	ListAbsorbed(ctx context.Context, survivorThreadID, targetContactID uuid.UUID) ([]uuid.UUID, error)
+}

@@ -3,6 +3,9 @@ package queryobject
 import (
 	"io"
 	"strings"
+
+	sq "github.com/Masterminds/squirrel"
+	"github.com/google/uuid"
 )
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
@@ -225,4 +228,21 @@ func CompactSQL(s string) string {
 	}
 
 	return w.String()
+}
+
+// mergedThreadIDsFilter matches rows of the given threads and of every thread
+// absorbed into them by a contact merge, followed recursively through
+// im_thread.thread_merge (absorbed -> survivor chains). UNION stops on a
+// cycle, which the merge never creates anyway.
+func mergedThreadIDsFilter(column string, threadIDs []uuid.UUID) sq.Sqlizer {
+	return sq.Expr(CompactSQL(column+` = any(array(
+		with recursive merged(id) as (
+			select unnest(?::uuid[])
+			union
+			select m.absorbed_thread_id
+			from `+ThreadMergeTable+` m
+			join merged on m.survivor_thread_id = merged.id
+		)
+		select id from merged
+	))`), threadIDs)
 }
