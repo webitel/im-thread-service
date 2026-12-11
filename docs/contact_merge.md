@@ -16,7 +16,7 @@ provider call made by the merge carries it. Idempotent and safe to retry.
 
 Code: `internal/service/thread_merge.go`, store
 `internal/store/postgres/thread_merge_store.go`, migration
-`migrations/20261209120000_create_thread_merge.sql`.
+`migrations/20261209140000_create_thread_merge.sql`.
 
 ## Hand-over (one transaction per source thread)
 
