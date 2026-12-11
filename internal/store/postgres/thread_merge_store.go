@@ -32,6 +32,7 @@ func (s *threadMergeStore) ListSources(ctx context.Context, domainID int, source
 			d.thread_id,
 			d.id as dialog_id,
 			d.deleted_at is not null as handed_over,
+			t.kind,
 			coalesce(ob.member_id, (
 				select b.member_id
 				from im_thread.thread_dialog b

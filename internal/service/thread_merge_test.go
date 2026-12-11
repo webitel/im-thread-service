@@ -268,7 +268,7 @@ func newMergeFixture(t *testing.T, withOld bool) *mergeFixture {
 	f.guestDialog = f.world.add(f.survivor, f.guest, model.RoleOwner, false)
 	f.botDial = f.world.add(f.survivor, f.bot, model.RoleOwner, true)
 	f.convs.addThread(f.survivor, 1, true)
-	f.world.sources = []*model.ThreadMergeSource{{ThreadID: f.survivor, DialogID: f.guestDialog.ID, BotContactID: &f.bot}}
+	f.world.sources = []*model.ThreadMergeSource{{ThreadID: f.survivor, DialogID: f.guestDialog.ID, BotContactID: &f.bot, Kind: model.ThreadDirect}}
 
 	f.bots = &fakeBotControlStore{}
 
@@ -583,6 +583,82 @@ func TestMergeContactThreads_NoBotNoAbsorption(t *testing.T) {
 	assert.Empty(t, results[0].AbsorbedThreadIDs)
 	assert.NotNil(t, f.world.active(f.absorbed, f.customer))
 	assert.Zero(t, f.bots.popCalls)
+}
+
+func TestMergeContactThreads_GroupSurvivorNoAbsorption(t *testing.T) {
+	t.Parallel()
+
+	f := newMergeFixture(t, true)
+	f.world.sources[0].Kind = model.ThreadGroup
+
+	results, err := f.svc.MergeContactThreads(context.Background(), f.req)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Empty(t, results[0].AbsorbedThreadIDs)
+	// membership is still handed over
+	assert.NotNil(t, f.world.active(f.survivor, f.customer))
+	assert.Nil(t, f.world.active(f.survivor, f.guest))
+	assert.NotNil(t, f.world.active(f.absorbed, f.customer))
+	assert.Empty(t, f.world.recorded)
+}
+
+// fixedOperators reports the listed contacts as operators.
+type fixedOperators struct {
+	fakeContactInfo
+
+	operators map[uuid.UUID]bool
+	err       error
+}
+
+func (f *fixedOperators) IsOperator(_ context.Context, contactID uuid.UUID, _ int) (bool, error) {
+	return f.operators[contactID], f.err
+}
+
+func TestMergeContactThreads_SurvivorMembers(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		operator   bool
+		lookupErr  error
+		noInfo     bool
+		wantAbsorb bool
+	}{
+		{name: "operator member absorbs", operator: true, wantAbsorb: true},
+		{name: "foreign member blocks absorption", operator: false},
+		{name: "lookup failure blocks absorption", operator: true, lookupErr: errors.New("contacts down")},
+		{name: "no contact info blocks absorption", noInfo: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newMergeFixture(t, true)
+			member := uuid.New()
+			f.world.add(f.survivor, member, model.RoleMember, false)
+
+			if !tc.noInfo {
+				f.svc.contactInfo = &fixedOperators{
+					operators: map[uuid.UUID]bool{member: tc.operator},
+					err:       tc.lookupErr,
+				}
+			}
+
+			results, err := f.svc.MergeContactThreads(context.Background(), f.req)
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			assert.NotNil(t, f.world.active(f.survivor, f.customer))
+
+			if tc.wantAbsorb {
+				assert.Equal(t, []uuid.UUID{f.absorbed}, results[0].AbsorbedThreadIDs)
+			} else {
+				assert.Empty(t, results[0].AbsorbedThreadIDs)
+				assert.NotNil(t, f.world.active(f.absorbed, f.customer))
+				assert.Empty(t, f.world.recorded)
+			}
+		})
+	}
 }
 
 func TestMergeContactThreads_Validation(t *testing.T) {

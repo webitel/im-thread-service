@@ -72,6 +72,8 @@ type (
 	ContactInfoProvider interface {
 		IsBot(ctx context.Context, contactID uuid.UUID, domainID int) (bool, error)
 		GetSub(ctx context.Context, contactID uuid.UUID, domainID int) (*int64, error)
+		// IsOperator reports whether the contact is a Webitel user (operator).
+		IsOperator(ctx context.Context, contactID uuid.UUID, domainID int) (bool, error)
 	}
 
 	ThreadEvent interface {

@@ -184,6 +184,19 @@ func (t *ThreadManagementService) mergeSourceThreadTx(
 			return err
 		}
 
+		// Checked under the thread lock (AddMember takes it too): a survivor
+		// shared with anyone else must not expose the target's older history.
+		if len(current) > 0 {
+			canAbsorb, err := t.survivorCanAbsorb(ctx, uow, req, src)
+			if err != nil {
+				return err
+			}
+
+			if !canAbsorb {
+				current = nil
+			}
+		}
+
 		absorbable := make([]uuid.UUID, 0, len(current))
 
 		for _, id := range current {
@@ -250,11 +263,79 @@ func (t *ThreadManagementService) mergeSourceThreadTx(
 }
 
 func (t *ThreadManagementService) listAbsorbable(ctx context.Context, uow store.UnitOfWork, req *dto.MergeContactThreadsRequest, src *model.ThreadMergeSource) ([]uuid.UUID, error) {
-	if src.BotContactID == nil {
+	if src.BotContactID == nil || src.Kind != model.ThreadDirect {
+		// only a direct thread with a bot absorbs (see survivorCanAbsorb)
 		return nil, nil
 	}
 
 	return uow.ThreadMerges().ListAbsorbable(ctx, req.DomainID, src.ThreadID, req.TargetContactID, *src.BotContactID)
+}
+
+// operatorLookupTimeout bounds one operator check of a survivor member: it
+// runs inside the transaction that holds the thread row locks.
+const operatorLookupTimeout = 500 * time.Millisecond
+
+// survivorCanAbsorb reports whether the source thread may absorb the target's
+// older threads: the survivor's history (absorbed threads included, see
+// mergedThreadIDsFilter) is readable by every member, so it MUST be a direct
+// thread whose active members are only the guest (source), the target, bots
+// and operators (Webitel users). Any other member, e.g. a contact the guest
+// invited, would read the target's older history: the membership is still
+// handed over, but nothing is absorbed. An unresolved member counts as
+// foreign (fail closed).
+func (t *ThreadManagementService) survivorCanAbsorb(ctx context.Context, uow store.UnitOfWork, req *dto.MergeContactThreadsRequest, src *model.ThreadMergeSource) (bool, error) {
+	log := t.log().With("operation", errIDMergeContactThreads, "survivor_thread_id", src.ThreadID)
+
+	if src.Kind != model.ThreadDirect {
+		log.WarnContext(ctx, "survivor is not a direct thread, nothing absorbed", "kind", src.Kind)
+
+		return false, nil
+	}
+
+	members, err := uow.ThreadDialogStore().GetQuickView(ctx, &model.ThreadDialogStoreFilter{
+		ThreadIDs: []uuid.UUID{src.ThreadID},
+		DomainID:  req.DomainID,
+	})
+	if err != nil {
+		return false, err
+	}
+
+	for _, m := range members {
+		if m == nil || m.IsBot || m.ContactID == req.SourceContactID || m.ContactID == req.TargetContactID {
+			continue
+		}
+
+		if t.isOperator(ctx, m.ContactID, req.DomainID) {
+			continue
+		}
+
+		log.WarnContext(ctx, "survivor has a member other than the guest, bots and operators, nothing absorbed",
+			"member_contact_id", m.ContactID)
+
+		return false, nil
+	}
+
+	return true, nil
+}
+
+// isOperator reports whether the contact is a Webitel user; false when it
+// cannot be resolved.
+func (t *ThreadManagementService) isOperator(ctx context.Context, contactID uuid.UUID, domainID int) bool {
+	if t.contactInfo == nil {
+		return false
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, operatorLookupTimeout)
+	defer cancel()
+
+	ok, err := t.contactInfo.IsOperator(ctx, contactID, domainID)
+	if err != nil {
+		t.log().WarnContext(ctx, "resolving survivor member, treated as foreign", "contact_id", contactID, "err", err)
+
+		return false
+	}
+
+	return ok
 }
 
 // lockThreads row-locks the threads not locked yet, in id order.

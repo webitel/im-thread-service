@@ -29,6 +29,8 @@ type ThreadMergeSource struct {
 	HandedOver bool `db:"handed_over"`
 	// BotContactID is the contact of the thread's owner bot; nil without one.
 	BotContactID *uuid.UUID `db:"bot_contact_id"`
+	// Kind of the thread: only a direct thread may absorb older threads.
+	Kind ThreadKind `db:"kind"`
 }
 
 // ThreadMergeResult is the outcome of handing over one source thread.

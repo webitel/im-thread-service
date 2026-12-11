@@ -117,6 +117,10 @@ func (f *fakeContactInfo) IsBot(_ context.Context, _ uuid.UUID, _ int) (bool, er
 	return false, nil
 }
 
+func (f *fakeContactInfo) IsOperator(_ context.Context, _ uuid.UUID, _ int) (bool, error) {
+	return false, nil
+}
+
 func (f *fakeContactInfo) GetSub(_ context.Context, contactID uuid.UUID, _ int) (*int64, error) {
 	if sub, ok := f.subs[contactID]; ok {
 		return &sub, nil
