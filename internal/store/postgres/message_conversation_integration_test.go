@@ -17,11 +17,7 @@ import (
 	"github.com/webitel/im-thread-service/internal/domain/shared"
 )
 
-// Every message write stores the conversation it is given, and every read
-// that feeds an event (edit, delete, retry, reaction) returns it. The
-// conversation ids are synthetic: messages.conversation_id has no foreign key.
-//
-//	POSTGRES_DSN=postgres://... go test -tags=integration -run MessageConversation ./internal/store/postgres/ -count=1 -v
+// Conversation ids are synthetic: messages.conversation_id has no foreign key.
 
 func storedConversationID(t *testing.T, tx pgx.Tx, messageID uuid.UUID) *uuid.UUID {
 	t.Helper()
@@ -177,8 +173,7 @@ func TestConversationStore_LockThread_Integration(t *testing.T) {
 		return state
 	}
 
-	// The customer (no provider gate, like an application client) and the bot
-	// founded the thread; the agent was added by the bot.
+	// The customer has no provider gate, like an application client.
 	exec(`update im_thread.thread_dialog set thread_role = $1 where id in ($2, $3)`, int(model.RoleOwner), th.member[customer], th.member[bot])
 	exec(`update im_thread.thread_dialog set is_bot = true where id = $1`, th.member[bot])
 	exec(`update im_thread.thread_dialog set thread_role = $1, invited_by = $2 where id = $3`, int(model.RoleMember), th.member[bot], th.member[agent])
@@ -221,21 +216,18 @@ func TestConversationStore_LockThread_Integration(t *testing.T) {
 	state = lock(agent)
 	assert.False(t, state.SenderIsCustomer(), "an owner added by someone is not the customer")
 
-	// The customer who left has no active membership; the thread keeps its
-	// conversations.
+	// A customer who left has no active membership; the thread keeps its conversations.
 	exec(`update im_thread.thread_dialog set deleted_at = now() where id = $1`, th.member[customer])
 
 	state = lock(customer)
 	assert.Nil(t, state.SenderRole, "the customer has no active membership")
 	assert.True(t, state.HasConversations())
 
-	// The owner bot's membership is read active or not: the thread it founded
-	// keeps its conversations after the bot left.
+	// The owner bot is read active or not, so the thread keeps conversations after it left.
 	exec(`update im_thread.thread_dialog set deleted_at = now() where id = $1`, th.member[bot])
 	assert.True(t, lock(customer).HasConversations(), "the owner bot left the thread it founded")
 
-	// A bot added later to a thread founded by people is its owner bot, but
-	// not a founder.
+	// A bot added later to a thread founded by people is its owner bot, not a founder.
 	exec(`update im_thread.thread_dialog set thread_role = $1, invited_by = $2 where id = $3`, int(model.RoleMember), th.member[customer], th.member[bot])
 
 	state = lock(customer)
@@ -248,6 +240,53 @@ func TestConversationStore_LockThread_Integration(t *testing.T) {
 
 	_, err = s.LockThread(ctx, uuid.New(), int(itDomainID), customer)
 	assert.Equal(t, codes.NotFound, errors.Code(err))
+}
+
+// ResolveThread returns each member's inviter and the owner bot, which /close reads.
+func TestThreadStore_ResolveThreadMembersInvitedBy_Integration(t *testing.T) {
+	tx := rolledBackTx(t)
+	customer, agent := uuid.New(), uuid.New()
+	th := newITThread(t, tx, customer, agent)
+
+	_, err := tx.Exec(t.Context(), `update im_thread.thread_dialog set invited_by = $1 where id = $2`, th.member[customer], th.member[agent])
+	require.NoError(t, err)
+
+	_, err = tx.Exec(t.Context(), `update im_thread.thread set owner_bot_id = $1 where id = $2`, th.member[agent], th.id)
+	require.NoError(t, err)
+
+	thread, err := NewThreadStore(tx).ResolveThread(t.Context(), model.ResolveThreadQuery{
+		From: shared.Peer{ID: customer, Type: shared.PeerContact},
+		To:   shared.Peer{ID: th.id, Type: shared.PeerThread},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, thread)
+
+	invitedBy := map[uuid.UUID]*uuid.UUID{}
+	for _, m := range thread.Members {
+		invitedBy[m.ContactID] = m.InvitedBy
+	}
+
+	assert.Equal(t, map[uuid.UUID]*uuid.UUID{customer: nil, agent: ptrTo(th.member[customer])}, invitedBy)
+	assert.Equal(t, ptrTo(th.member[agent]), thread.OwnerBotID, "and the thread's owner bot")
+}
+
+// A member who already left is not removed a second time.
+func TestThreadDialogStore_DeleteLeftMember_Integration(t *testing.T) {
+	tx := rolledBackTx(t)
+	agent := uuid.New()
+	th := newITThread(t, tx, uuid.New(), agent)
+	s := NewThreadDialogStore(tx)
+
+	first, second := "client_leave", "member_removed"
+	require.NoError(t, s.Delete(t.Context(), th.member[agent], &first))
+
+	err := s.Delete(t.Context(), th.member[agent], &second)
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, errors.Code(err))
+
+	var reason *string
+	require.NoError(t, tx.QueryRow(t.Context(), `select leave_reason from im_thread.thread_dialog where id = $1`, th.member[agent]).Scan(&reason))
+	assert.Equal(t, &first, reason, "the first leave reason stays")
 }
 
 func ptrTo[T any](v T) *T { return &v }

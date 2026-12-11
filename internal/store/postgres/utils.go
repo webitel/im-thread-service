@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/google/uuid"
 	"github.com/huandu/go-sqlbuilder"
 
 	"github.com/webitel/webitel-go-kit/pkg/errors"
@@ -136,4 +137,12 @@ func performColumnsValidation(cols []string, entity *sqlbuilder.Struct) []string
 	}
 
 	return cols
+}
+
+func nilIfZeroUUID(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+
+	return &id
 }

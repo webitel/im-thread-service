@@ -23,9 +23,8 @@ func NewMessageReactionStore(q Querier) store.MessageReactionStore {
 
 // reactionOutcome mirrors the single row the SetReaction statement returns.
 type reactionOutcome struct {
-	Allowed  bool       `db:"allowed"`
-	ThreadID *uuid.UUID `db:"thread_id"` // resolved from the message; nil when not allowed
-	// ConversationID is the message's conversation; nil when it has none.
+	Allowed        bool       `db:"allowed"`
+	ThreadID       *uuid.UUID `db:"thread_id"` // resolved from the message; nil when not allowed
 	ConversationID *uuid.UUID `db:"conversation_id"`
 	Action         string     `db:"action"`
 	Emoji          string     `db:"emoji"`

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -546,7 +547,7 @@ func (t *ThreadManagementService) addMemberToChat(ctx context.Context, req *dto.
 			if err = t.publishBotControlGranted(ctx, uow, newMember, prev, newPos, model.BotControlReasonTransfer, false); err != nil {
 				return err
 			}
-		} else if isOperator(false, req.NewMemberRole) {
+		} else if model.IsAgent(false, req.NewMemberRole) {
 			if err = t.releaseControlToAgent(ctx, uow, req.ThreadID, newMember.DomainID); err != nil {
 				return err
 			}
@@ -753,10 +754,15 @@ func (t *ThreadManagementService) Transfer(ctx context.Context, req *dto.Transfe
 			}
 		}
 
-		if !req.TargetIsBot && !initiator.IsBot && isOperator(false, req.NewMemberRole) {
+		if !req.TargetIsBot && !initiator.IsBot && model.IsAgent(false, req.NewMemberRole) {
 			if err = t.releaseControlToAgent(ctx, uow, req.ThreadID, newMember.DomainID); err != nil {
 				return err
 			}
+		}
+
+		// The new member joined first, so it holds the conversation.
+		if err = closeAfterLeave(ctx, uow, req.ThreadID, newMember.DomainID, initiator.ID, initiator.IsBot); err != nil {
+			return err
 		}
 
 		newMemberID = newMember.ID
@@ -1075,7 +1081,7 @@ func (t *ThreadManagementService) RemoveMember(ctx context.Context, req *dto.Rem
 				return err
 			}
 
-			if isOperator(target.IsBot, target.ThreadRole) {
+			if model.IsAgent(target.IsBot, target.ThreadRole) {
 				if err = t.restoreControlAfterAgent(ctx, uow, target.ThreadID, domainID); err != nil {
 					return err
 				}
@@ -1096,7 +1102,8 @@ func (t *ThreadManagementService) RemoveMember(ctx context.Context, req *dto.Rem
 
 		systemMessages = append(systemMessages, systemMessage)
 
-		return nil
+		// After the leave message is stored in the conversation it may close.
+		return closeAfterLeave(ctx, uow, target.ThreadID, domainID, target.ID, target.IsBot)
 	})
 	if err != nil {
 		return err
@@ -1354,6 +1361,35 @@ func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *d
 	}
 
 	return t.uow.WithinTransaction(ctx, func(ctx context.Context, uow store.UnitOfWork) error {
+		// Lock order thread -> thread_dialog, same as Send.
+		if err := uow.ThreadStore().LockForUpdate(ctx, req.ThreadID); err != nil {
+			if errors.Code(err) == codes.NotFound {
+				// Late call for a thread that is gone — nothing to complete.
+				return nil
+			}
+
+			return err
+		}
+
+		thread, err := uow.ThreadStore().Get(ctx, queryobject.NewThreadQueryObject().WithIDFilter(req.ThreadID).WithDomainIDFilter(req.DomainID))
+		if err != nil {
+			if errors.Code(err) == codes.NotFound {
+				// No such thread in the caller's domain — nothing to complete there.
+				return nil
+			}
+
+			return err
+		}
+
+		if thread.OwnerBotID != nil && *thread.OwnerBotID == req.MemberID {
+			// The owner bot stays on the stack and in control, so the next customer message
+			// restarts its schema; its end only ends the conversation.
+			t.log().DebugContext(ctx, "owner bot completed: owner kept as controller",
+				"thread_id", req.ThreadID, "owner_bot_id", req.MemberID)
+
+			return endOwnerFlow(ctx, uow, thread, req.ConversationID, req.CloseReason())
+		}
+
 		stack, err := uow.BotControl().GetStack(ctx, req.ThreadID)
 		if err != nil {
 			return err
@@ -1385,28 +1421,15 @@ func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *d
 
 		top := stack[len(stack)-1]
 		wasActiveController := top.MemberID != nil && *top.MemberID == req.MemberID
-
-		thread, threadErr := uow.ThreadStore().Get(ctx, queryobject.NewThreadQueryObject().WithIDFilter(req.ThreadID).WithDomainIDFilter(req.DomainID))
-		if threadErr != nil {
-			return threadErr
-		}
-
-		if thread.OwnerBotID != nil && *thread.OwnerBotID == req.MemberID {
-			// The owner bot is the permanent controller and must never complete or leave: it
-			// stays on the stack AND stays the active controller so the next inbound customer
-			// message is routed to it and flow_manager restarts its schema via nodeMessage.
-			// flow_manager calls CompleteBotControl on every schema end, so this is a no-op on a
-			// normal owner-flow end — return nil (not an error) to avoid spurious error logs.
-			t.log().DebugContext(ctx, "owner bot completion is a no-op: owner kept as controller",
-				"thread_id", req.ThreadID, "owner_bot_id", req.MemberID)
-
-			return nil
-		}
-
 		completedPosition := completing.Position
 
 		newTop, err := uow.BotControl().Pop(ctx, req.ThreadID, req.MemberID, model.BotControlReasonCompleted, nil)
 		if err != nil {
+			return err
+		}
+
+		// The bot was the last to hold a conversation whose owner flow had ended.
+		if err = closeIfFlowEnded(ctx, uow, req.ThreadID, thread.DomainID); err != nil {
 			return err
 		}
 
@@ -1437,6 +1460,7 @@ func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *d
 			t.log().InfoContext(ctx, "transient bot completed, owner kept as controller to start on next message",
 				"thread_id", req.ThreadID, "owner_bot_id", *newTop.MemberID)
 
+			// flow_manager resumes the owner schema the transient paused; its end closes it.
 			return nil
 		}
 
@@ -1448,8 +1472,7 @@ func (t *ThreadManagementService) CompleteBotControl(ctx context.Context, req *d
 	})
 }
 
-// ReleaseBotControl releases the active bot's control of a thread on behalf of a user
-func (t *ThreadManagementService) ReleaseBotControl(ctx context.Context, req *dto.ReleaseBotControlRequest) error {
+func (t *ThreadManagementService) ReleaseBotControl(ctx context.Context, uow store.UnitOfWork, req *dto.ReleaseBotControlRequest) error {
 	if req == nil {
 		return errors.InvalidArgument("request cannot be nil", errors.WithID("service.thread_manager.release_bot_control"))
 	}
@@ -1458,18 +1481,21 @@ func (t *ThreadManagementService) ReleaseBotControl(ctx context.Context, req *dt
 		return errors.InvalidArgument("thread_id is required", errors.WithID("service.thread_manager.release_bot_control"))
 	}
 
-	return t.uow.WithinTransaction(ctx, func(ctx context.Context, uow store.UnitOfWork) error {
-		return t.releaseBotControlTx(ctx, uow, req)
-	})
-}
-
-// releaseBotControlTx pops the active bot (reason client_leave) inside the
-// caller's transaction and publishes bot.control.released, plus a grant to
-// the bot below it when there is one.
-func (t *ThreadManagementService) releaseBotControlTx(ctx context.Context, uow store.UnitOfWork, req *dto.ReleaseBotControlRequest) error {
 	stack, err := uow.BotControl().GetStack(ctx, req.ThreadID)
 	if err != nil {
 		return err
+	}
+
+	var triggeredBy *uuid.UUID
+	if req.InitiatorMemberID != uuid.Nil {
+		triggeredBy = &req.InitiatorMemberID
+	}
+
+	if req.All {
+		released, err := t.releaseWholeStack(ctx, uow, req, stack, triggeredBy)
+		if err != nil || released {
+			return err
+		}
 	}
 
 	if len(stack) == 0 || stack[len(stack)-1].MemberID == nil {
@@ -1479,6 +1505,10 @@ func (t *ThreadManagementService) releaseBotControlTx(ctx context.Context, uow s
 		}
 
 		if releasedMemberID == nil {
+			if req.All {
+				return t.releaseOwnerBotOffStack(ctx, uow, req)
+			}
+
 			return nil
 		}
 
@@ -1488,11 +1518,6 @@ func (t *ThreadManagementService) releaseBotControlTx(ctx context.Context, uow s
 	active := stack[len(stack)-1]
 	activeMemberID := *active.MemberID
 	activePosition := active.Position
-
-	var triggeredBy *uuid.UUID
-	if req.InitiatorMemberID != uuid.Nil {
-		triggeredBy = &req.InitiatorMemberID
-	}
 
 	newTop, err := uow.BotControl().Pop(ctx, req.ThreadID, activeMemberID, model.BotControlReasonClientLeave, triggeredBy)
 	if err != nil {
@@ -1518,6 +1543,107 @@ func (t *ThreadManagementService) releaseBotControlTx(ctx context.Context, uow s
 	}, newTop.Position, model.BotControlReasonClientLeave, true)
 }
 
+// releaseWholeStack pops every bot, top first, and grants control to none, so no schema
+// starts until the customer writes again; false when the stack was empty.
+func (t *ThreadManagementService) releaseWholeStack(ctx context.Context, uow store.UnitOfWork, req *dto.ReleaseBotControlRequest, stack []*model.BotControlStackEntry, triggeredBy *uuid.UUID) (bool, error) {
+	var released bool
+
+	for i := len(stack) - 1; i >= 0; i-- {
+		entry := stack[i]
+		if entry.MemberID == nil {
+			continue
+		}
+
+		if _, err := uow.BotControl().Pop(ctx, req.ThreadID, *entry.MemberID, model.BotControlReasonClientLeave, triggeredBy); err != nil {
+			return false, err
+		}
+
+		if err := t.publishBotControlReleased(ctx, uow, req.ThreadID, *entry.MemberID, entry.ContactID, entry.Position, req.DomainID, nil, model.BotControlReasonClientLeave); err != nil {
+			return false, err
+		}
+
+		released = true
+	}
+
+	return released, nil
+}
+
+// releaseOwnerBotOffStack announces the owner bot's release when no bot is on the stack
+// or in control: its schema may still wait under an agent.
+func (t *ThreadManagementService) releaseOwnerBotOffStack(ctx context.Context, uow store.UnitOfWork, req *dto.ReleaseBotControlRequest) error {
+	thread, err := uow.ThreadStore().Get(ctx, queryobject.NewThreadQueryObject().WithIDFilter(req.ThreadID).WithDomainIDFilter(req.DomainID))
+	if err != nil {
+		return err
+	}
+
+	if thread.OwnerBotID == nil {
+		return nil
+	}
+
+	var contactID uuid.UUID
+	if ownerBot := memberByID(thread.Members, *thread.OwnerBotID); ownerBot != nil {
+		contactID = ownerBot.ContactID
+	}
+
+	return t.publishBotControlReleased(ctx, uow, req.ThreadID, *thread.OwnerBotID, contactID, 0, req.DomainID, nil, model.BotControlReasonClientLeave)
+}
+
+// RemoveAgents does not restore bot control: the initiator ends the conversation.
+func (t *ThreadManagementService) RemoveAgents(ctx context.Context, uow store.UnitOfWork, req *dto.RemoveAgentsRequest) ([]*model.Message, error) {
+	members, err := uow.ThreadDialogStore().GetQuickView(ctx, &model.ThreadDialogStoreFilter{
+		ThreadIDs: []uuid.UUID{req.ThreadID},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		initiator *model.ThreadDialogExtended
+		left      []*model.Message
+		// receivers include the leaving agent, as in RemoveMember.
+		receivers = members
+	)
+
+	for _, m := range members {
+		if m != nil && m.ContactID == req.InitiatorContactID {
+			initiator = &model.ThreadDialogExtended{BaseModel: m.BaseModel, ContactID: m.ContactID, ThreadID: req.ThreadID, ThreadRole: m.ThreadRole}
+		}
+	}
+
+	for _, m := range members {
+		if m == nil || !model.IsAgent(m.IsBot, m.ThreadRole) {
+			continue
+		}
+
+		if err = uow.ThreadDialogStore().Delete(ctx, m.ID, &req.Reason); err != nil {
+			return nil, err
+		}
+
+		if err = t.tagHooks.OnMemberLeft(ctx, uow, req.ThreadID, m.ContactID); err != nil {
+			return nil, err
+		}
+
+		msg, err := t.sendRemoveMemberSystemMessage(ctx, uow, &removeMemberEventArgs{
+			initiator:          initiator,
+			initiatorContactID: req.InitiatorContactID,
+			member:             &model.ThreadDialogExtended{BaseModel: m.BaseModel, ContactID: m.ContactID, ThreadID: req.ThreadID},
+			receivers:          receivers,
+			reason:             &req.Reason,
+			domainID:           req.DomainID,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		left = append(left, msg)
+
+		// A copy: the saved message keeps the slice it was addressed to.
+		receivers = slices.DeleteFunc(slices.Clone(receivers), func(r *model.ThreadDialog) bool { return r == m })
+	}
+
+	return left, nil
+}
+
 // HandBackToBot gives the conversation to the thread's bot; the operator stays in the thread.
 func (t *ThreadManagementService) HandBackToBot(ctx context.Context, req *dto.HandBackToBotRequest) error {
 	if req == nil {
@@ -1529,6 +1655,11 @@ func (t *ThreadManagementService) HandBackToBot(ctx context.Context, req *dto.Ha
 	}
 
 	return t.uow.WithinTransaction(ctx, func(ctx context.Context, uow store.UnitOfWork) error {
+		// Lock order thread -> thread_dialog, same as Send.
+		if err := uow.ThreadStore().LockForUpdate(ctx, req.ThreadID); err != nil {
+			return err
+		}
+
 		controller, _, err := uow.BotControl().RestoreController(ctx, req.ThreadID)
 		if err != nil {
 			return err
@@ -1537,6 +1668,11 @@ func (t *ThreadManagementService) HandBackToBot(ctx context.Context, req *dto.Ha
 		if controller == nil {
 			return errors.New("thread has no bot to hand the conversation back to",
 				errors.WithCode(codes.FailedPrecondition), errors.WithID("service.thread_manager.hand_back_to_bot"))
+		}
+
+		// With the owner bot in control its flow's end closes the conversation, not an agent leaving.
+		if err = resumeOwnerFlow(ctx, uow, req.ThreadID, req.DomainID); err != nil {
+			return err
 		}
 
 		dialog := botControlStackEntryToDialog(controller)
@@ -1657,7 +1793,7 @@ func (t *ThreadManagementService) restoreControlAfterAgent(ctx context.Context, 
 		return errors.Internal("search of members failed", errors.WithCause(err))
 	}
 
-	if hasOperator(members) {
+	if hasAgent(members) {
 		return nil
 	}
 
@@ -1688,20 +1824,16 @@ func (t *ThreadManagementService) verifyOperator(ctx context.Context, threadID, 
 		return err
 	}
 
-	if initiator == nil || !isOperator(initiator.IsBot, initiator.ThreadRole) {
+	if initiator == nil || !model.IsAgent(initiator.IsBot, initiator.ThreadRole) {
 		return errors.Forbidden("only an operator of the thread can switch it between the bot and the operator", errors.WithID(errID))
 	}
 
 	return nil
 }
 
-func isOperator(isBot bool, role model.ThreadRole) bool {
-	return !isBot && role != model.RoleOwner
-}
-
-func hasOperator(members []*model.ThreadDialog) bool {
+func hasAgent(members []*model.ThreadDialog) bool {
 	for _, m := range members {
-		if m != nil && isOperator(m.IsBot, m.ThreadRole) {
+		if m != nil && model.IsAgent(m.IsBot, m.ThreadRole) {
 			return true
 		}
 	}
@@ -1792,17 +1924,23 @@ func (t *ThreadManagementService) adoptUntrackedBot(ctx context.Context, uow sto
 // ensureBotControl initializes bot control for an existing thread that has none.
 // Called when a thread was created without bot control but the To peer is a bot.
 func (t *ThreadManagementService) ensureBotControl(ctx context.Context, thread *model.Thread, domainID int) error {
+	// The owner bot takes control back, not another bot still in the thread.
 	var botDialog *model.ThreadDialog
+	if thread.OwnerBotID != nil {
+		botDialog = memberByID(thread.Members, *thread.OwnerBotID)
+	}
 
 	for _, m := range thread.Members {
+		if botDialog != nil {
+			break
+		}
+
 		if m != nil && m.IsBot {
 			botDialog = m
-
-			break
 		}
 	}
 
-	if botDialog == nil || hasOperator(thread.Members) {
+	if botDialog == nil || hasAgent(thread.Members) {
 		return nil
 	}
 
@@ -2190,8 +2328,6 @@ func (t *ThreadManagementService) threadParticipants(ctx context.Context, uow st
 	return ids, nil
 }
 
-// positionAfterPush returns the stack position that was just pushed.
-// prev is the entry that was top before the push (nil if stack was empty).
 // botControlStackEntryToDialog builds a minimal ThreadDialogExtended from a BotControlStackEntry.
 // Used after Pop to avoid an extra GetFullView round-trip when publishing granted events.
 func botControlStackEntryToDialog(e *model.BotControlStackEntry) *model.ThreadDialogExtended {
@@ -2205,6 +2341,8 @@ func botControlStackEntryToDialog(e *model.BotControlStackEntry) *model.ThreadDi
 	return d
 }
 
+// positionAfterPush returns the stack position that was just pushed.
+// prev is the entry that was top before the push (nil if stack was empty).
 func positionAfterPush(prev *model.BotControlStackEntry) int {
 	if prev == nil {
 		return 0
@@ -2258,7 +2396,7 @@ func (t *ThreadManagementService) collectThreadAgents(ctx context.Context, uow s
 	var agents []event.BotControlAgent
 
 	for _, m := range members {
-		if m == nil || !isOperator(m.IsBot, m.ThreadRole) {
+		if m == nil || !model.IsAgent(m.IsBot, m.ThreadRole) {
 			continue
 		}
 

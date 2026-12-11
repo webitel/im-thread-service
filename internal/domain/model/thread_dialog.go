@@ -18,6 +18,11 @@ const (
 	RoleOwner
 )
 
+// IsAgent: a person who did not found the thread.
+func IsAgent(isBot bool, role ThreadRole) bool {
+	return !isBot && role != RoleOwner
+}
+
 func (r ThreadRole) String() string {
 	switch r {
 	case RoleMember:

@@ -333,6 +333,7 @@ func prepareResolveThreadQuery(q model.ResolveThreadQuery) (string, pgx.NamedArg
 				t.updated_at as updated_at,
 				t.owner as owner,
 				t.bot_controller_id as bot_controller_id,
+				t.owner_bot_id as owner_bot_id,
 				m.members as members
 			from im_thread.thread t
 			inner join im_thread.thread_dialog td_main on td_main.thread_id = t.id
@@ -344,7 +345,8 @@ func prepareResolveThreadQuery(q model.ResolveThreadQuery) (string, pgx.NamedArg
 						'member_id', td3.member_id,
 						'via', td3.via,
 						'is_bot', td3.is_bot,
-						'auto_leave', td3.auto_leave
+						'auto_leave', td3.auto_leave,
+						'invited_by', td3.invited_by
 					)
 				) as members
 				from im_thread.thread_dialog td3

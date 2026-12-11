@@ -189,12 +189,8 @@ func (s *MessageService) SendText(ctx context.Context, in *dto.SendTextRequest) 
 	// A retry re-sends a stored text that failed to deliver; it is not fresh
 	// input, so a body that looks like a command must not run it again.
 	if retry == nil {
-		if msg, handled, err := s.commands.Dispatch(ctx, thread, in); handled {
-			if err != nil {
-				return nil, err
-			}
-
-			return s.sendCommandMessage(ctx, in, msg)
+		if cmd, req, ok := s.commands.Match(thread, in); ok {
+			return s.runCommand(ctx, in, cmd, req)
 		}
 	}
 
@@ -276,17 +272,40 @@ func (s *MessageService) SendText(ctx context.Context, in *dto.SendTextRequest) 
 	return &dto.SendTextResponse{ID: msg.ID, To: in.To}, nil
 }
 
-func (s *MessageService) sendCommandMessage(ctx context.Context, in *dto.SendTextRequest, msg *model.Message) (*dto.SendTextResponse, error) {
-	if msg == nil {
-		return &dto.SendTextResponse{To: in.To}, nil
+// runCommand runs cmd and saves its system message in one transaction.
+func (s *MessageService) runCommand(ctx context.Context, in *dto.SendTextRequest, cmd Command, req CommandRequest) (*dto.SendTextResponse, error) {
+	var (
+		result *CommandResult
+		saved  *model.Message
+	)
+
+	err := s.uow.WithinTransaction(ctx, func(txCtx context.Context, uow store.UnitOfWork) error {
+		var e error
+		if result, e = cmd.Execute(txCtx, uow, req); e != nil {
+			return e
+		}
+
+		saved, e = s.saveSystemMessage(txCtx, uow, result.Message, result.Conversation)
+
+		return e
+	})
+	if err != nil {
+		s.logger.ErrorContext(ctx, "command failed", "err", err,
+			slog.String("command", cmd.Name().String()),
+			slog.String("thread_id", req.Thread.ID.String()))
+
+		if code := errors.Code(err); code == codes.InvalidArgument || code == codes.NotFound {
+			return nil, err
+		}
+
+		return nil, errors.Internal("error running command", errors.WithCause(err), errors.WithID("service.message.run_command"))
 	}
 
-	saved, err := s.writeSystemMessage(ctx, msg)
-	if err != nil {
-		s.logger.ErrorContext(ctx, "failed to write command system message", "err", err,
-			slog.String("thread_id", msg.ThreadID.String()))
-
-		return &dto.SendTextResponse{To: in.To}, nil
+	for _, notice := range result.Notices {
+		if err = s.sendMessageToExternalProvider(ctx, notice); err != nil {
+			s.logger.ErrorContext(ctx, "sending command notice to external providers", "error", err,
+				slog.String("thread_id", notice.ThreadID.String()))
+		}
 	}
 
 	return &dto.SendTextResponse{ID: saved.ID, To: in.To}, nil
@@ -297,22 +316,35 @@ func (s *MessageService) writeSystemMessage(ctx context.Context, msg *model.Mess
 
 	err := s.uow.WithinTransaction(ctx, func(txCtx context.Context, uow store.UnitOfWork) error {
 		var e error
-		if saved, e = saveInConversation(txCtx, uow, msg, uow.Messages().SaveSystemMessage, nil); e != nil {
-			return e
-		}
 
-		saved.To = msg.To
-		saved.IdempotencyKey = msg.IdempotencyKey
+		saved, e = s.saveSystemMessage(txCtx, uow, msg, nil)
 
-		if e = s.insertSentStatuses(txCtx, uow, saved); e != nil {
-			return e
-		}
-
-		saved.WithCreatedEvent(ctx, msg.IdempotencyKey)
-
-		return s.dispatchMessageEvents(txCtx, uow, saved)
+		return e
 	})
 	if err != nil {
+		return nil, err
+	}
+
+	return saved, nil
+}
+
+// saveSystemMessage runs in the caller's transaction; given is as in saveInConversation.
+func (s *MessageService) saveSystemMessage(ctx context.Context, uow store.UnitOfWork, msg *model.Message, given *givenConversation) (*model.Message, error) {
+	saved, err := saveInConversation(ctx, uow, msg, uow.Messages().SaveSystemMessage, given)
+	if err != nil {
+		return nil, err
+	}
+
+	saved.To = msg.To
+	saved.IdempotencyKey = msg.IdempotencyKey
+
+	if err = s.insertSentStatuses(ctx, uow, saved); err != nil {
+		return nil, err
+	}
+
+	saved.WithCreatedEvent(ctx, msg.IdempotencyKey)
+
+	if err = s.dispatchMessageEvents(ctx, uow, saved); err != nil {
 		return nil, err
 	}
 

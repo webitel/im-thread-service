@@ -121,6 +121,17 @@ type CompleteBotControlRequest struct {
 	ThreadID uuid.UUID
 	MemberID uuid.UUID
 	DomainID int
+	// ConversationID is the schema's conversation; nil means the open one.
+	ConversationID *uuid.UUID
+	Failed         bool
+}
+
+func (r *CompleteBotControlRequest) CloseReason() model.ConversationCloseReason {
+	if r.Failed {
+		return model.ConversationCloseReasonFlowErr
+	}
+
+	return model.ConversationCloseReasonFlowEnd
 }
 
 // ReleaseBotControlRequest is used when a user stops the active bot from the thread
@@ -128,6 +139,16 @@ type ReleaseBotControlRequest struct {
 	ThreadID          uuid.UUID
 	InitiatorMemberID uuid.UUID
 	DomainID          int
+	// All releases every bot and grants control to none; with no bot on the stack or
+	// in control it announces the owner bot's release.
+	All bool
+}
+
+type RemoveAgentsRequest struct {
+	ThreadID           uuid.UUID
+	DomainID           int
+	InitiatorContactID uuid.UUID
+	Reason             string
 }
 
 type HandBackToBotRequest struct {

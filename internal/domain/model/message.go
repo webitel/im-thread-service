@@ -124,9 +124,7 @@ type Message struct {
 	// Seq is the per-thread monotonic sequence number, assigned on message creation.
 	Seq int64 `json:"seq" db:"seq"`
 
-	// ConversationID is the conversation the message belongs to; nil outside
-	// a conversation (internal threads, a bot greeting before the customer
-	// writes, messages from before conversations existed).
+	// ConversationID is nil outside a conversation: internal threads, bot greetings, old messages.
 	ConversationID *uuid.UUID `json:"conversation_id,omitempty" db:"conversation_id"`
 
 	Images          []*MessageImage      `json:"images,omitempty" db:"images"`

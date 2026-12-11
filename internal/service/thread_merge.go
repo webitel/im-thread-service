@@ -450,7 +450,7 @@ func (t *ThreadManagementService) absorbThread(ctx context.Context, uow store.Un
 }
 
 // stopBotControl empties the bot control stack of a thread that is being
-// closed and leaves it without a controller. Unlike /close (releaseBotControlTx),
+// closed and leaves it without a controller. Unlike /close (ReleaseBotControl),
 // no bot below the top is granted control: the thread is read-only from now
 // on. Only the active controller gets bot.control.released (client_leave).
 func (t *ThreadManagementService) stopBotControl(ctx context.Context, uow store.UnitOfWork, threadID, initiatorMemberID uuid.UUID, domainID int) error {

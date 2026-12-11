@@ -78,7 +78,7 @@ func (th *itThread) message(t *testing.T, typ model.MessageType, sender uuid.UUI
 	t.Helper()
 
 	th.seq++
-	id := uuid.New()
+	id, _ := uuid.NewV7()
 
 	_, err := th.tx.Exec(context.Background(), `
 		insert into im_message.messages (id, domain_id, thread_id, sender_id, origin_sender, member_id, type, body, seq)

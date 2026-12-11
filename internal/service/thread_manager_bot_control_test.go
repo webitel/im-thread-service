@@ -58,6 +58,17 @@ func (f *fakeBotControlStore) Pop(_ context.Context, _, memberID uuid.UUID, reas
 	f.lastPopMemberID = memberID
 	f.lastPopReason = reason
 
+	// The popped member leaves the stack a later GetStack reports.
+	left := make([]*model.BotControlStackEntry, 0, len(f.stackResult))
+
+	for _, e := range f.stackResult {
+		if e.MemberID == nil || *e.MemberID != memberID {
+			left = append(left, e)
+		}
+	}
+
+	f.stackResult = left
+
 	return f.newTopEntry, nil
 }
 
@@ -705,7 +716,7 @@ func TestReleaseBotControl_SingleBot_PublishesReleasedOnly(t *testing.T) {
 		},
 	}
 
-	err := svc.ReleaseBotControl(context.Background(), &dto.ReleaseBotControlRequest{
+	err := svc.ReleaseBotControl(context.Background(), svc.uow, &dto.ReleaseBotControlRequest{
 		ThreadID:          threadID,
 		InitiatorMemberID: initiatorMemberID,
 		DomainID:          1,
@@ -760,7 +771,7 @@ func TestReleaseBotControl_BotBelow_ReturnsControlWithGranted(t *testing.T) {
 		},
 	}
 
-	err := svc.ReleaseBotControl(context.Background(), &dto.ReleaseBotControlRequest{
+	err := svc.ReleaseBotControl(context.Background(), svc.uow, &dto.ReleaseBotControlRequest{
 		ThreadID: threadID,
 		DomainID: 1,
 	})
@@ -797,7 +808,7 @@ func TestReleaseBotControl_EmptyStack_NoOp(t *testing.T) {
 		},
 	}
 
-	err := svc.ReleaseBotControl(context.Background(), &dto.ReleaseBotControlRequest{
+	err := svc.ReleaseBotControl(context.Background(), svc.uow, &dto.ReleaseBotControlRequest{
 		ThreadID: uuid.New(),
 		DomainID: 1,
 	})
@@ -831,7 +842,7 @@ func TestReleaseBotControl_DivergedState_ClearsControllerAndPublishesReleased(t 
 		},
 	}
 
-	err := svc.ReleaseBotControl(context.Background(), &dto.ReleaseBotControlRequest{
+	err := svc.ReleaseBotControl(context.Background(), svc.uow, &dto.ReleaseBotControlRequest{
 		ThreadID: threadID,
 		DomainID: 1,
 	})
@@ -847,6 +858,148 @@ func TestReleaseBotControl_DivergedState_ClearsControllerAndPublishesReleased(t 
 	require.Nil(t, released.NextMemberID)
 
 	require.Nil(t, findGrantedEvent(outboxStore), "nothing to grant when clearing a diverged controller")
+}
+
+func releasedEvents(outbox *fakeOutboxStore) []*event.BotControlReleased {
+	var out []*event.BotControlReleased
+
+	for _, pub := range outbox.published {
+		if e, ok := pub.event.(*event.BotControlReleased); ok {
+			out = append(out, e)
+		}
+	}
+
+	return out
+}
+
+// The customer's /close pops every bot, top first, and grants control to neither.
+func TestReleaseBotControl_All_ReleasesEveryBot(t *testing.T) {
+	threadID := uuid.New()
+	ownerBotID, transientID := uuid.New(), uuid.New()
+
+	botControl := &fakeBotControlStore{
+		// What Pop reports once the transient bot is gone: the owner bot below it.
+		newTopEntry: &model.BotControlStackEntry{ThreadID: threadID, MemberID: &ownerBotID},
+		stackResult: []*model.BotControlStackEntry{
+			{MemberID: &ownerBotID, Position: 0},
+			{MemberID: &transientID, Position: 1},
+		},
+	}
+	outboxStore := &fakeOutboxStore{}
+
+	svc := &ThreadManagementService{
+		tagHooks: &fakeTagHooks{},
+		uow: fakeUnitOfWork{
+			threadDialogStore: &fakeThreadDialogStore{},
+			messageStore:      &fakeMessageStore{},
+			outboxStore:       outboxStore,
+			botControlStore:   botControl,
+		},
+	}
+
+	err := svc.ReleaseBotControl(context.Background(), svc.uow, &dto.ReleaseBotControlRequest{
+		ThreadID: threadID,
+		DomainID: 1,
+		All:      true,
+	})
+	require.NoError(t, err)
+
+	require.Equal(t, 2, botControl.popCalls)
+	require.Equal(t, ownerBotID, botControl.lastPopMemberID, "the owner bot leaves the stack last")
+	require.Equal(t, model.BotControlReasonClientLeave, botControl.lastPopReason)
+	require.Empty(t, botControl.stackResult)
+
+	released := releasedEvents(outboxStore)
+	require.Len(t, released, 2)
+	require.Equal(t, transientID, released[0].MemberID, "the top bot is released first")
+	require.Equal(t, ownerBotID, released[1].MemberID)
+
+	for _, e := range released {
+		require.Equal(t, string(model.BotControlReasonClientLeave), e.Reason)
+		require.Nil(t, e.NextMemberID, "control goes to no bot")
+	}
+
+	require.Nil(t, findGrantedEvent(outboxStore), "the owner bot below is not granted control")
+}
+
+// With no bot on the stack or in control, the customer's /close still announces the
+// owner bot's release, so a schema waiting under an agent stops.
+func TestReleaseBotControl_All_OwnerBotOffStack_PublishesReleased(t *testing.T) {
+	threadID := uuid.New()
+	ownerBotID, ownerBotContactID := uuid.New(), uuid.New()
+
+	const ownerBotSub = int64(42)
+
+	botControl := &fakeBotControlStore{stackResult: nil}
+	outboxStore := &fakeOutboxStore{}
+
+	svc := &ThreadManagementService{
+		tagHooks:    &fakeTagHooks{},
+		contactInfo: &fakeContactInfo{subs: map[uuid.UUID]int64{ownerBotContactID: ownerBotSub}},
+		uow: fakeUnitOfWork{
+			threadDialogStore: &fakeThreadDialogStore{},
+			messageStore:      &fakeMessageStore{},
+			outboxStore:       outboxStore,
+			botControlStore:   botControl,
+			threadStore: &fakeThreadStore{getResult: &model.Thread{
+				ID:         threadID,
+				DomainID:   1,
+				OwnerBotID: &ownerBotID,
+				Members: []*model.ThreadDialog{
+					{BaseModel: shared.BaseModel{ID: uuid.New()}, ContactID: uuid.New(), ThreadRole: model.RoleOwner},
+					{BaseModel: shared.BaseModel{ID: ownerBotID}, ContactID: ownerBotContactID, ThreadRole: model.RoleOwner, IsBot: true},
+				},
+			}},
+		},
+	}
+
+	err := svc.ReleaseBotControl(context.Background(), svc.uow, &dto.ReleaseBotControlRequest{
+		ThreadID: threadID,
+		DomainID: 1,
+		All:      true,
+	})
+	require.NoError(t, err)
+
+	require.Equal(t, 0, botControl.popCalls, "nothing on the stack to pop")
+
+	released := releasedEvents(outboxStore)
+	require.Len(t, released, 1, "the owner bot is told the customer left")
+	require.Equal(t, ownerBotID, released[0].MemberID)
+	require.Equal(t, string(model.BotControlReasonClientLeave), released[0].Reason)
+	require.Nil(t, released[0].NextMemberID)
+	require.NotNil(t, released[0].Sub, "the owner bot's contact is resolved from the thread members")
+	require.Equal(t, ownerBotSub, *released[0].Sub)
+
+	require.Nil(t, findGrantedEvent(outboxStore))
+}
+
+// In a thread without a bot the customer's /close announces nothing.
+func TestReleaseBotControl_All_NoOwnerBot_NoOp(t *testing.T) {
+	threadID := uuid.New()
+
+	botControl := &fakeBotControlStore{stackResult: nil}
+	outboxStore := &fakeOutboxStore{}
+
+	svc := &ThreadManagementService{
+		tagHooks: &fakeTagHooks{},
+		uow: fakeUnitOfWork{
+			threadDialogStore: &fakeThreadDialogStore{},
+			messageStore:      &fakeMessageStore{},
+			outboxStore:       outboxStore,
+			botControlStore:   botControl,
+			threadStore:       &fakeThreadStore{getResult: &model.Thread{ID: threadID, DomainID: 1}},
+		},
+	}
+
+	err := svc.ReleaseBotControl(context.Background(), svc.uow, &dto.ReleaseBotControlRequest{
+		ThreadID: threadID,
+		DomainID: 1,
+		All:      true,
+	})
+	require.NoError(t, err)
+
+	require.Equal(t, 0, botControl.popCalls)
+	require.Empty(t, outboxStore.published)
 }
 
 // TestCompleteBotControl_OwnerBot_NoOp covers the owner bot trying to complete/leave bot control.
@@ -994,8 +1147,9 @@ func TestCompleteBotControl_MemberNotOnStack_NoOp(t *testing.T) {
 }
 
 // TestCompleteBotControl_TrulyEmptyStack_NoOp verifies a late completion after the stack fully
-// cleared is a silent no-op (does not reach the store or the thread lookup).
+// cleared is a silent no-op.
 func TestCompleteBotControl_TrulyEmptyStack_NoOp(t *testing.T) {
+	threadID := uuid.New()
 	botControl := &fakeBotControlStore{stackResult: nil}
 	outboxStore := &fakeOutboxStore{}
 
@@ -1006,11 +1160,12 @@ func TestCompleteBotControl_TrulyEmptyStack_NoOp(t *testing.T) {
 			messageStore:      &fakeMessageStore{},
 			outboxStore:       outboxStore,
 			botControlStore:   botControl,
+			threadStore:       &fakeThreadStore{getResult: &model.Thread{ID: threadID}},
 		},
 	}
 
 	err := svc.CompleteBotControl(context.Background(), &dto.CompleteBotControlRequest{
-		ThreadID: uuid.New(),
+		ThreadID: threadID,
 		MemberID: uuid.New(),
 		DomainID: 1,
 	})
@@ -1065,4 +1220,33 @@ func TestEnsureBotControl_ExistingStack_ReGrantsWithoutPush(t *testing.T) {
 	require.NotNil(t, granted, "granted must fire so flow_manager restarts the schema")
 	require.Equal(t, ownerMemberID, granted.MemberID)
 	require.False(t, granted.IsResume, "a fresh restart is an initial grant, not a resume")
+}
+
+// After the customer's /close emptied the stack, the owner bot takes control back first.
+func TestEnsureBotControl_EmptyStack_PushesOwnerBot(t *testing.T) {
+	ownerMemberID, otherBotID := uuid.New(), uuid.New()
+	botControl := &fakeBotControlStore{}
+
+	svc := &ThreadManagementService{
+		tagHooks: &fakeTagHooks{},
+		uow: fakeUnitOfWork{
+			threadDialogStore: &fakeThreadDialogStore{},
+			messageStore:      &fakeMessageStore{},
+			outboxStore:       &fakeOutboxStore{},
+			botControlStore:   botControl,
+		},
+	}
+
+	thread := &model.Thread{
+		ID:         uuid.New(),
+		OwnerBotID: &ownerMemberID,
+		Members: []*model.ThreadDialog{
+			{BaseModel: shared.BaseModel{ID: otherBotID, DomainID: 1}, ContactID: uuid.New(), IsBot: true},
+			{BaseModel: shared.BaseModel{ID: ownerMemberID, DomainID: 1}, ContactID: uuid.New(), IsBot: true, ThreadRole: model.RoleOwner},
+		},
+	}
+
+	require.NoError(t, svc.ensureBotControl(context.Background(), thread, 1))
+	require.Equal(t, 1, botControl.pushCalls)
+	require.Equal(t, ownerMemberID, botControl.lastPushTransition.NewMemberID)
 }

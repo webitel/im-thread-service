@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 
 	"github.com/webitel/webitel-go-kit/pkg/errors"
 
@@ -175,9 +176,7 @@ func (f fakeUnitOfWork) ContactCandidates() store.ContactCandidateStore {
 	return f.candidateStore
 }
 
-// Conversations defaults to a stateless store of threads without
-// conversations; the stateful fake keeps state across calls of one test, so
-// tests that use conversations inject newFakeConversationStore().
+// Tests with conversations inject newFakeConversationStore().
 func (f fakeUnitOfWork) Conversations() store.ConversationStore {
 	if f.conversationStore == nil {
 		return noConversationStore{}
@@ -1051,6 +1050,107 @@ func TestRemoveMember_SystemCall_RecordsSenderWithoutMembership(t *testing.T) {
 	require.Equal(t, initiatorContactID, messageStore.lastSavedSystemMessage.From.ID)
 	require.Equal(t, initiatorContactID, messageStore.lastSavedSystemMessage.SenderID)
 	require.Nil(t, messageStore.lastSavedSystemMessage.Member)
+}
+
+// goneMemberDialogStore: the member was already removed by another call.
+type goneMemberDialogStore struct {
+	*fakeThreadDialogStore
+}
+
+func (goneMemberDialogStore) Delete(context.Context, uuid.UUID, *string) error {
+	return errors.NotFound("no thread member found to delete")
+}
+
+// A second removal of the same member fails as not found and announces nothing.
+func TestRemoveMember_MemberAlreadyLeft(t *testing.T) {
+	threadID := uuid.New()
+	targetID := uuid.New()
+	targetContactID := uuid.New()
+
+	threadDialogStore := &fakeThreadDialogStore{
+		targetPair: &model.ThreadDialogExtended{
+			BaseModel:  shared.BaseModel{ID: targetID, DomainID: 1},
+			ContactID:  targetContactID,
+			ThreadID:   threadID,
+			ThreadRole: model.RoleMember,
+		},
+		quickViewResult: []*model.ThreadDialog{
+			{BaseModel: shared.BaseModel{ID: uuid.New()}, ContactID: uuid.New(), ThreadID: threadID, ThreadRole: model.RoleOwner},
+		},
+	}
+	messageStore := &fakeMessageStore{}
+	outboxStore := &fakeOutboxStore{}
+	botControl := &fakeBotControlStore{}
+	tagHooks := &fakeTagHooks{}
+
+	svc := &ThreadManagementService{
+		tagHooks: tagHooks,
+		uow: fakeUnitOfWork{
+			threadDialogStore: goneMemberDialogStore{threadDialogStore},
+			messageStore:      messageStore,
+			outboxStore:       outboxStore,
+			botControlStore:   botControl,
+		},
+	}
+
+	err := svc.RemoveMember(context.Background(), &dto.RemoveMemberRequest{
+		TargetMemberID: targetID,
+		SystemCall:     true,
+	})
+
+	require.Error(t, err)
+	require.Equal(t, codes.NotFound, errors.Code(err))
+	require.Nil(t, messageStore.lastSavedSystemMessage, "no second member_removed message")
+	require.Empty(t, outboxStore.published, "no second member.left")
+	require.Empty(t, tagHooks.left)
+	require.Zero(t, botControl.restoreCalls, "bot control is not restored for a member who left earlier")
+}
+
+// A transfer by a member who already left fails before announcing anything.
+func TestTransfer_InitiatorAlreadyLeft(t *testing.T) {
+	threadID := uuid.New()
+	initiatorContactID := uuid.New()
+
+	threadDialogStore := &fakeThreadDialogStore{
+		fullViewResult: []*model.ThreadDialogExtended{
+			{
+				BaseModel:   shared.BaseModel{ID: uuid.New(), DomainID: 1},
+				ContactID:   initiatorContactID,
+				ThreadID:    threadID,
+				ThreadRole:  model.RoleMember,
+				Permissions: model.ThreadPermissions{CanAddMembers: true},
+			},
+		},
+	}
+	messageStore := &fakeMessageStore{}
+	outboxStore := &fakeOutboxStore{}
+	botControl := &fakeBotControlStore{}
+	tagHooks := &fakeTagHooks{}
+
+	svc := &ThreadManagementService{
+		tagHooks: tagHooks,
+		uow: fakeUnitOfWork{
+			threadDialogStore: goneMemberDialogStore{threadDialogStore},
+			messageStore:      messageStore,
+			outboxStore:       outboxStore,
+			botControlStore:   botControl,
+		},
+		privacyChecker: fakePrivacyChecker{},
+	}
+
+	_, err := svc.Transfer(context.Background(), &dto.TransferThreadRequest{
+		ThreadID:           threadID,
+		NewMemberContactID: uuid.New(),
+		InitiatorContactID: initiatorContactID,
+		NewMemberRole:      model.RoleMember,
+	})
+
+	require.Error(t, err)
+	require.Equal(t, codes.NotFound, errors.Code(err))
+	require.Nil(t, messageStore.lastSavedSystemMessage, "no transfer message")
+	require.Empty(t, outboxStore.published, "no member.left or member.joined")
+	require.Empty(t, tagHooks.left)
+	require.Zero(t, botControl.clearCalls, "bot control stays as it was")
 }
 
 func TestTransfer_ReturnsValidationErrorWhenInitiatorIsNil(t *testing.T) {

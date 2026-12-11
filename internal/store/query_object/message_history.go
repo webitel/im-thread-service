@@ -38,6 +38,7 @@ var (
 		"deleted_by":       true,
 		"revision_count":   true,
 		"failures":         true,
+		"conversation_id":  true,
 	}
 	defaultFields = []string{
 		"id", "thread_id", "sender_id",
@@ -47,7 +48,7 @@ var (
 		"reply_to", "forward_origin",
 		"reactions",
 		"edited", "deleted_at", "deleted_by", "revision_count",
-		"failures",
+		"failures", "conversation_id",
 	}
 )
 
@@ -164,6 +165,14 @@ func (q *MessageHistoryQuery) WithIDsFilter(ids ...uuid.UUID) *MessageHistoryQue
 func (q *MessageHistoryQuery) WithThreadIDsFilter(threadIDs ...uuid.UUID) *MessageHistoryQuery {
 	if len(threadIDs) != 0 {
 		q.base = q.base.Where(mergedThreadIDsFilter("thread_id", threadIDs))
+	}
+
+	return q
+}
+
+func (q *MessageHistoryQuery) WithConversationFilter(conversationID uuid.UUID) *MessageHistoryQuery {
+	if conversationID != uuid.Nil {
+		q.base = q.base.Where(sq.Eq{"conversation_id": conversationID})
 	}
 
 	return q

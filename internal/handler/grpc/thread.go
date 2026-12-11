@@ -284,10 +284,24 @@ func (ts *ThreadManagementServer) CompleteBotControl(ctx context.Context, req *i
 		return nil, errors.InvalidArgument("invalid member_id", errors.WithCause(err))
 	}
 
+	// An empty conversation_id stands for the thread's open conversation.
+	var conversationID *uuid.UUID
+
+	if raw := req.GetConversationId(); raw != "" {
+		cid, err := uuid.Parse(raw)
+		if err != nil {
+			return nil, errors.InvalidArgument("invalid conversation_id", errors.WithCause(err))
+		}
+
+		conversationID = &cid
+	}
+
 	if err = ts.threadManager.CompleteBotControl(ctx, &dto.CompleteBotControlRequest{
-		ThreadID: tid,
-		MemberID: mid,
-		DomainID: int(req.GetDomainId()),
+		ThreadID:       tid,
+		MemberID:       mid,
+		DomainID:       int(req.GetDomainId()),
+		ConversationID: conversationID,
+		Failed:         req.GetFailed(),
 	}); err != nil {
 		return nil, err
 	}
