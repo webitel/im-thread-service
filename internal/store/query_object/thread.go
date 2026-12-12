@@ -37,11 +37,13 @@ const (
 // sourceSelectExpr renders the source column; it needs the joins from sourceJoinClauses.
 const sourceSelectExpr = "case when srcv.gate_id is null then null else jsonb_build_object('id', srcv.gate_id, 'name', coalesce(src.name, ''), 'type', coalesce(src.type, '')) end as source"
 
-const variablesBuild = `
-	case when v.thread_id is null
+var variablesBuild = `
+	case when v.thread_id is null and vc.thread_id is null
 		then null
 	else jsonb_build_object(
-		'variables', v.variables
+		'thread_id', t.id,
+		'conversation_id', voc.id,
+		'variables', ` + MergedVariablesExpr("v", "vc") + `
 	) end as variables
 `
 
@@ -763,10 +765,19 @@ func (q *threadQueryObject) linkVariables() {
 
 	q.join |= threadLinkVariables
 
-	q.builder = q.builder.LeftJoin(`
-		im_thread.thread_variables v
-		on v.thread_id = t.id
-	`)
+	q.builder = q.builder.
+		LeftJoin(`
+			im_thread.conversation voc
+			on voc.thread_id = t.id and voc.closed_at is null
+		`).
+		LeftJoin(`
+			im_thread.thread_variables v
+			on v.thread_id = t.id and v.conversation_id is null
+		`).
+		LeftJoin(`
+			im_thread.thread_variables vc
+			on vc.thread_id = t.id and vc.conversation_id = voc.id
+		`)
 }
 
 func (q *threadQueryObject) linkSource() {
