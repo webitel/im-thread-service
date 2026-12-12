@@ -11,15 +11,25 @@ import (
 	"github.com/webitel/webitel-go-kit/pkg/errors"
 )
 
+type VariableScope string
+
+const (
+	VariableScopeUnspecified  VariableScope = ""
+	VariableScopeConversation VariableScope = "conversation"
+	VariableScopeThread       VariableScope = "thread"
+)
+
 type FlushVariablesCommand struct {
 	ThreadID uuid.UUID
 	Member   uuid.UUID
 	Keys     []string
+	Scope    VariableScope
 }
 
 type SetThreadVariablesCommand struct {
 	Member    uuid.UUID
 	Variables *ThreadVariables
+	Scope     VariableScope
 }
 
 type GetThreadVariablesQuery struct {
@@ -35,21 +45,24 @@ type GetThreadVariablesQuery struct {
 }
 
 type LocateThreadVariablesQuery struct {
-	ThreadID uuid.UUID
-	CallerID uuid.UUID // uuid.Nil = trusted internal call, no access check
-	DomainID int       // > 0 limits the lookup to a thread of that domain
+	ThreadID       uuid.UUID
+	CallerID       uuid.UUID // uuid.Nil = trusted internal call, no access check
+	DomainID       int       // > 0 limits the lookup to a thread of that domain
+	ConversationID *uuid.UUID
 }
 
 type VariableEntry struct {
-	Value any       `json:"value"`
-	SetBy uuid.UUID `json:"set_by"`
-	SetAt time.Time `json:"set_at"`
+	Value any           `json:"value"`
+	SetBy uuid.UUID     `json:"set_by"`
+	SetAt time.Time     `json:"set_at"`
+	Scope VariableScope `json:"scope,omitempty"`
 }
 
 type ThreadVariables struct {
-	ThreadID      uuid.UUID                `json:"thread_id" db:"thread_id" fieldtag:"default"`
-	Variables     map[string]VariableEntry `json:"variables" db:"variables" fieldtag:"default"`
-	ThreadMembers []uuid.UUID              `json:"thread_members" db:"thread_members" fieldtag:"select-ignore"`
+	ThreadID       uuid.UUID                `json:"thread_id" db:"thread_id" fieldtag:"default"`
+	ConversationID *uuid.UUID               `json:"conversation_id,omitempty" db:"conversation_id" fieldtag:"default"`
+	Variables      map[string]VariableEntry `json:"variables" db:"variables" fieldtag:"default"`
+	ThreadMembers  []uuid.UUID              `json:"thread_members" db:"thread_members" fieldtag:"select-ignore"`
 
 	lock sync.RWMutex `json:"-" db:"-"`
 }
@@ -129,11 +142,15 @@ func (tv *ThreadVariables) ToPayload() ([]byte, error) {
 	}
 
 	payloadStruct := struct {
-		Variables map[string]VariableEntry `json:"variables"`
-		Members   []uuid.UUID              `json:"members"`
+		ThreadID       uuid.UUID                `json:"thread_id"`
+		ConversationID *uuid.UUID               `json:"conversation_id,omitempty"`
+		Variables      map[string]VariableEntry `json:"variables"`
+		Members        []uuid.UUID              `json:"members"`
 	}{
-		Variables: tv.Variables,
-		Members:   tv.ThreadMembers,
+		ThreadID:       tv.ThreadID,
+		ConversationID: tv.ConversationID,
+		Variables:      tv.Variables,
+		Members:        tv.ThreadMembers,
 	}
 
 	payload, err := json.Marshal(payloadStruct)

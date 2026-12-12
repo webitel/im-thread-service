@@ -1,120 +1,114 @@
 package postgres
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+
+	"github.com/webitel/webitel-go-kit/pkg/errors"
 
 	"github.com/webitel/im-thread-service/internal/domain/model"
 )
 
-func TestPrepareThreadVariablesSearchQuery_WithCallerID(t *testing.T) {
+func TestPrepareThreadVariablesSearchQuery(t *testing.T) {
 	t.Parallel()
 
+	thread := uuid.MustParse("11111111-1111-1111-1111-111111111111")
 	caller := uuid.MustParse("33333333-3333-3333-3333-333333333333")
-	thread := uuid.MustParse("11111111-1111-1111-1111-111111111111")
 
-	query := model.GetThreadVariablesQuery{
-		ThreadIDs: uuid.UUIDs{thread},
-		CallerID:  caller,
+	tests := []struct {
+		name     string
+		query    model.GetThreadVariablesQuery
+		contains []string
+		excludes []string
+	}{
+		{
+			name:  "caller narrows to readable threads",
+			query: model.GetThreadVariablesQuery{ThreadIDs: uuid.UUIDs{thread}, CallerID: caller},
+			contains: []string{
+				"im_thread.thread_dialog acl",
+				"im_thread.thread_preview",
+			},
+		},
+		{
+			name:     "domain filter",
+			query:    model.GetThreadVariablesQuery{ThreadIDs: uuid.UUIDs{thread}, DomainID: 1},
+			contains: []string{"t.domain_id = $"},
+			excludes: []string{"thread_dialog acl"},
+		},
+		{
+			name:  "merges thread variables with the open conversation",
+			query: model.GetThreadVariablesQuery{},
+			contains: []string{
+				"tv.conversation_id is null",
+				"c.closed_at is null",
+				"cv.conversation_id = c.id",
+				`'{"scope":"conversation"}'`,
+				"ORDER BY t.id",
+			},
+			excludes: []string{"thread_preview", "t.domain_id"},
+		},
+		{
+			name:     "fields limit the columns",
+			query:    model.GetThreadVariablesQuery{Fields: []string{"thread_id"}},
+			contains: []string{"SELECT t.id as thread_id FROM"},
+			excludes: []string{"as variables"},
+		},
 	}
 
-	sql, _, err := prepareThreadVariablesSearhcQuery(query)
-	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	// Check that the SQL contains both thread_dialog and thread_preview
-	assert.True(t, strings.Contains(sql, "im_thread.thread_dialog"), "SQL should contain thread_dialog")
-	assert.True(t, strings.Contains(sql, "im_thread.thread_preview"), "SQL should contain thread_preview")
+			sql, _ := prepareThreadVariablesSearchQuery(tt.query)
+
+			for _, want := range tt.contains {
+				assert.Contains(t, sql, want)
+			}
+
+			for _, unwanted := range tt.excludes {
+				assert.NotContains(t, sql, unwanted)
+			}
+		})
+	}
 }
 
-func TestPrepareThreadVariablesSearchQuery_WithDomainID(t *testing.T) {
+func TestVariablesTarget(t *testing.T) {
 	t.Parallel()
 
-	thread := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	open := uuid.MustParse("22222222-2222-2222-2222-222222222222")
 
-	query := model.GetThreadVariablesQuery{
-		ThreadIDs: uuid.UUIDs{thread},
-		DomainID:  1,
+	tests := []struct {
+		name     string
+		scope    model.VariableScope
+		openID   *uuid.UUID
+		want     *uuid.UUID
+		wantCode codes.Code
+	}{
+		{name: "unspecified goes to the open conversation", scope: model.VariableScopeUnspecified, openID: &open, want: &open},
+		{name: "unspecified without a conversation goes to the thread", scope: model.VariableScopeUnspecified},
+		{name: "conversation goes to the open conversation", scope: model.VariableScopeConversation, openID: &open, want: &open},
+		{name: "conversation without one open fails", scope: model.VariableScopeConversation, wantCode: codes.FailedPrecondition},
+		{name: "thread ignores the open conversation", scope: model.VariableScopeThread, openID: &open},
 	}
 
-	sql, _, err := prepareThreadVariablesSearhcQuery(query)
-	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	// Check that the SQL contains the domain filter
-	assert.True(t, strings.Contains(sql, "from im_thread.thread where domain_id"), "SQL should contain domain filter")
-}
+			got, err := variablesTarget(tt.scope, tt.openID, "test")
+			if tt.wantCode != codes.OK {
+				require.Error(t, err)
+				assert.Equal(t, tt.wantCode, errors.Code(err))
 
-func TestPrepareThreadVariablesSearchQuery_WithoutCallerAndDomain(t *testing.T) {
-	t.Parallel()
+				return
+			}
 
-	thread := uuid.MustParse("11111111-1111-1111-1111-111111111111")
-
-	query := model.GetThreadVariablesQuery{
-		ThreadIDs: uuid.UUIDs{thread},
-		CallerID:  uuid.Nil,
-		DomainID:  0,
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
 	}
-
-	sql, _, err := prepareThreadVariablesSearhcQuery(query)
-	require.NoError(t, err)
-
-	// Neither thread_dialog nor thread_preview should be in the SQL
-	assert.False(t, strings.Contains(sql, "thread_dialog acl"), "SQL should not contain access control")
-	assert.False(t, strings.Contains(sql, "thread_preview"), "SQL should not contain thread_preview")
-}
-
-func TestPrepareThreadVariablesLocateQuery_WithCallerID(t *testing.T) {
-	t.Parallel()
-
-	caller := uuid.MustParse("33333333-3333-3333-3333-333333333333")
-	thread := uuid.MustParse("11111111-1111-1111-1111-111111111111")
-
-	query := model.LocateThreadVariablesQuery{
-		ThreadID: thread,
-		CallerID: caller,
-	}
-
-	sql, _ := prepareThreadVariablesLocateQuery(query)
-
-	// CallerID is validated at the service level, not in the query builder
-	// Just verify the thread_id filter is present
-	assert.True(t, strings.Contains(sql, "thread_id"), "SQL should contain thread_id filter")
-}
-
-func TestPrepareThreadVariablesLocateQuery_WithDomainID(t *testing.T) {
-	t.Parallel()
-
-	thread := uuid.MustParse("11111111-1111-1111-1111-111111111111")
-
-	query := model.LocateThreadVariablesQuery{
-		ThreadID: thread,
-		DomainID: 1,
-	}
-
-	sql, _ := prepareThreadVariablesLocateQuery(query)
-
-	// Check that the SQL contains the domain filter
-	assert.True(t, strings.Contains(sql, "from im_thread.thread where domain_id"), "SQL should contain domain filter")
-}
-
-func TestPrepareThreadVariablesLocateQuery_WithoutCallerAndDomain(t *testing.T) {
-	t.Parallel()
-
-	thread := uuid.MustParse("11111111-1111-1111-1111-111111111111")
-
-	query := model.LocateThreadVariablesQuery{
-		ThreadID: thread,
-		CallerID: uuid.Nil,
-		DomainID: 0,
-	}
-
-	sql, _ := prepareThreadVariablesLocateQuery(query)
-
-	// No domain filter should be present
-	assert.False(t, strings.Contains(sql, "from im_thread.thread where domain_id"), "SQL should not contain domain filter")
-	// But the thread_id filter should always be present
-	assert.True(t, strings.Contains(sql, "thread_id"), "SQL should contain thread_id filter")
 }

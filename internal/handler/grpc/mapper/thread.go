@@ -484,7 +484,34 @@ func MapSetVariablesRequestToCommand(req *impb.SetVariablesRequest) (*model.SetT
 			ThreadID:  threadID,
 			Variables: vars,
 		},
+		Scope: MapVariableScopeFromProto(req.GetScope()),
 	}, nil
+}
+
+func MapVariableScopeFromProto(scope impb.VariableScope) model.VariableScope {
+	switch scope {
+	case impb.VariableScope_VARIABLE_SCOPE_CONVERSATION:
+		return model.VariableScopeConversation
+	case impb.VariableScope_VARIABLE_SCOPE_THREAD:
+		return model.VariableScopeThread
+	case impb.VariableScope_VARIABLE_SCOPE_UNSPECIFIED:
+		return model.VariableScopeUnspecified
+	default:
+		return model.VariableScopeUnspecified
+	}
+}
+
+func MapVariableScopeToProto(scope model.VariableScope) impb.VariableScope {
+	switch scope {
+	case model.VariableScopeConversation:
+		return impb.VariableScope_VARIABLE_SCOPE_CONVERSATION
+	case model.VariableScopeThread:
+		return impb.VariableScope_VARIABLE_SCOPE_THREAD
+	case model.VariableScopeUnspecified:
+		return impb.VariableScope_VARIABLE_SCOPE_UNSPECIFIED
+	default:
+		return impb.VariableScope_VARIABLE_SCOPE_UNSPECIFIED
+	}
 }
 
 func MapThreadVariablesToProto(vars *model.ThreadVariables) *impb.ThreadVariables {
@@ -503,12 +530,19 @@ func MapThreadVariablesToProto(vars *model.ThreadVariables) *impb.ThreadVariable
 			Value: value,
 			SetBy: v.SetBy.String(),
 			SetAt: v.SetAt.UTC().UnixMilli(),
+			Scope: MapVariableScopeToProto(v.Scope),
 		}
 	}
 
+	var conversationID string
+	if vars.ConversationID != nil {
+		conversationID = vars.ConversationID.String()
+	}
+
 	return &impb.ThreadVariables{
-		ThreadId:  vars.ThreadID.String(),
-		Variables: protoVars,
+		ThreadId:       vars.ThreadID.String(),
+		Variables:      protoVars,
+		ConversationId: conversationID,
 	}
 }
 
@@ -554,10 +588,22 @@ func MapLocateVariablesRequestToQuery(req *impb.LocateVariablesRequest) (model.L
 		return model.LocateThreadVariablesQuery{}, err
 	}
 
+	var conversationID *uuid.UUID
+
+	if raw := req.GetConversationId(); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			return model.LocateThreadVariablesQuery{}, errors.InvalidArgument("invalid conversation id format", errors.WithCause(err))
+		}
+
+		conversationID = &id
+	}
+
 	return model.LocateThreadVariablesQuery{
-		ThreadID: threadID,
-		CallerID: callerID,
-		DomainID: int(req.GetDomainId()),
+		ThreadID:       threadID,
+		CallerID:       callerID,
+		DomainID:       int(req.GetDomainId()),
+		ConversationID: conversationID,
 	}, nil
 }
 
@@ -588,6 +634,7 @@ func MapFlushVariablesRequestToCommand(req *impb.FlushVariablesRequest) (*model.
 		ThreadID: threadID,
 		Member:   originator,
 		Keys:     req.GetKeys(),
+		Scope:    MapVariableScopeFromProto(req.GetScope()),
 	}, nil
 }
 
