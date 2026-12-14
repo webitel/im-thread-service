@@ -82,3 +82,13 @@ func TestLeftThreadsMessageHistoryQueryObject_WithSystemMessageAllowList_Compose
 	assert.Equal(t, int(4), args[3]) // model.MessageTypeSystem, from WithSystemMessageAllowList
 	assert.Equal(t, []string{"user_joined"}, args[4])
 }
+
+func TestLeftThreadsMessageHistoryQueryObject_DefaultFieldsCarryConversation(t *testing.T) {
+	t.Parallel()
+
+	sql, _, err := NewLeftThreadsMessageHistoryQueryObject().
+		WithThreadIDFilter(uuid.New()).
+		ToSQL()
+	require.NoError(t, err)
+	assert.Contains(t, sql, "m.conversation_id as conversation_id")
+}

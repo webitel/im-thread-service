@@ -51,6 +51,7 @@ type MessageCreated struct {
 	MessageID             uuid.UUID             `json:"message_id"`
 	ThreadID              uuid.UUID             `json:"thread_id"`
 	DomainID              int32                 `json:"domain_id"`
+	ConversationID        *uuid.UUID            `json:"conversation_id,omitempty"`
 	From                  *ThreadMember         `json:"from"`
 	To                    []*ThreadMember       `json:"to"`
 	SendID                string                `json:"send_id"`

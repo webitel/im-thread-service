@@ -12,7 +12,7 @@ func PhoneDigits(raw string) string {
 
 	for _, r := range raw {
 		if r >= '0' && r <= '9' {
-			b.WriteRune(r)
+			_, _ = b.WriteRune(r)
 		}
 	}
 

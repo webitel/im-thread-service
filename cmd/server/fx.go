@@ -101,6 +101,10 @@ var serviceToHandlerBridgeModule = fx.Module(
 			return s
 		},
 
+		func(s *service.ThreadManagementService) service.AgentRemover {
+			return s
+		},
+
 		func(s *service.ThreadManagementService) grpchandler.ThreadManagementService {
 			return s
 		},
@@ -126,6 +130,14 @@ var serviceToHandlerBridgeModule = fx.Module(
 		},
 
 		func(s *service.ThreadPreviewService) grpchandler.ThreadPreviewService {
+			return s
+		},
+
+		func(s *service.Conversation) grpchandler.ConversationLifecycler {
+			return s
+		},
+
+		func(s *service.Conversation) grpchandler.ConversationLister {
 			return s
 		},
 

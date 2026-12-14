@@ -397,7 +397,7 @@ func TestSendText_Retry(t *testing.T) {
 		botMemberID := uuid.New()
 		f.thread.BotControllerID = &botMemberID
 		bots := &fakeThreadManager{}
-		f.svc.commands = NewCommandDispatcher([]Command{NewCloseCommand(bots, f.svc.logger)})
+		f.svc.commands = NewCommandDispatcher([]Command{NewCloseCommand(bots, bots, f.svc.logger)})
 
 		resp, err := f.svc.SendText(context.Background(), &dto.SendTextRequest{
 			From: f.sender, To: f.recipient, DomainID: 1, Body: model.CommandClose.String(), RetryOf: &f.originalID,

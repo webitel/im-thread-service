@@ -202,9 +202,11 @@ func (t *threadDialogStore) Delete(ctx context.Context, memberID uuid.UUID, leav
 		return errors.New("newMemberID cannot be nil")
 	}
 
+	// A member who already left is not removed again, so a caller that read it before
+	// the thread lock fails instead of announcing a second leave.
 	query := `UPDATE im_thread.thread_dialog
 		SET deleted_at = NOW(), leave_reason = $2
-		WHERE id = $1`
+		WHERE id = $1 AND deleted_at IS NULL`
 
 	res, err := t.db.Exec(ctx, query, memberID, leaveReason)
 	if err != nil {
@@ -212,7 +214,7 @@ func (t *threadDialogStore) Delete(ctx context.Context, memberID uuid.UUID, leav
 	}
 
 	if res.RowsAffected() == 0 {
-		return errors.New("no thread member found to delete")
+		return errors.NotFound("no thread member found to delete", errors.WithID("postgres.thread_dialog_store.delete"))
 	}
 
 	return nil

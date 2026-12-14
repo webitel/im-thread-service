@@ -18,11 +18,13 @@ type MessageEdited struct {
 	MessageID        uuid.UUID         `json:"message_id"`
 	ThreadID         uuid.UUID         `json:"thread_id"`
 	DomainID         int32             `json:"domain_id"`
+	ConversationID   *uuid.UUID        `json:"conversation_id,omitempty"`
 	EditedBy         *ThreadMember     `json:"edited_by,omitempty"`
 	To               []*ThreadMember   `json:"to,omitempty"`
 	Body             string            `json:"body"`
 	Type             string            `json:"type"` // text|document|image|system|interactive|location|contact
 	Revision         int32             `json:"version"`
+	Seq              int64             `json:"seq,omitempty"` // per-thread message seq; an edit keeps it
 	CreatedAt        time.Time         `json:"created_at"`
 	OccurredAt       time.Time         `json:"occurred_at"`
 	Metadata         map[string]any    `json:"metadata,omitempty"`
