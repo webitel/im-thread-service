@@ -3,6 +3,7 @@ package queryobject
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/Masterminds/squirrel"
 )
@@ -82,6 +83,7 @@ func (q *baseQueryObject[T]) WithSort(sortFields ...string) T {
 	validSortFields := make([]string, 0, len(sortFields))
 
 	for _, sortField := range sortFields {
+		sortField = normalizeSortField(sortField)
 		if len(sortField) < 2 {
 			continue
 		}
@@ -179,4 +181,13 @@ func (q *baseQueryObject[T]) ToSQL() (string, []any, error) {
 	sql = CompactSQL(sql)
 
 	return sql, args, err
+}
+
+func normalizeSortField(sort string) string {
+	sort = strings.TrimSpace(sort)
+	if sort != "" && sort[0] != '+' && sort[0] != '-' {
+		sort = "+" + sort
+	}
+
+	return sort
 }

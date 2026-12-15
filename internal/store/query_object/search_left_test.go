@@ -1,11 +1,14 @@
 package queryobject
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/webitel/im-thread-service/internal/domain/model"
 )
 
 // TestSearchLeftQuery_WithTagsFilter_MatchesSubsetOfThreadsTags mirrors
@@ -143,6 +146,26 @@ func TestSearchLeftQuery_LastMessage_SkipsDeleted(t *testing.T) {
 	assertSQLContains(t, sql, "msg_i.deleted_at is null")
 }
 
+func TestSearchLeftQuery_LastMessage_PrefersNonSystem(t *testing.T) {
+	sql, _, err := NewSearchLeftQueryObject(uuid.New()).
+		WithFields([]string{"id", "last_msg"}).
+		ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, fmt.Sprintf("order by (msg_i.type = %d), msg_i.created_at desc", model.MessageTypeSystem))
+}
+
+func TestSearchLeftQuery_Members_OverlapPeriod(t *testing.T) {
+	sql, _, err := NewSearchLeftQueryObject(uuid.New()).
+		WithFields([]string{"id", "members"}).
+		ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "td_src.created_at <= lm.left_at")
+	assertSQLContains(t, sql, "(td_src.deleted_at is null or td_src.deleted_at >= lm.joined_at)")
+	assert.NotContains(t, sql, "msg_m.sender_id")
+}
+
 func TestSearchLeftQuery_WithIDsFilter_FiltersByThreadID(t *testing.T) {
 	ids := []uuid.UUID{uuid.New(), uuid.New()}
 
@@ -241,6 +264,34 @@ func TestSearchLeftQuery_Sort(t *testing.T) {
 
 			assertSQLContains(t, sql, tt.wantSQL)
 			assert.NotContains(t, sql, "as duration")
+		})
+	}
+}
+
+func TestSearchLeftQuery_WithSort_PrefixOptional(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		sort string
+		want string
+	}{
+		{name: "ascending", sort: "+source_name", want: "src.name ASC NULLS LAST"},
+		{name: "plus decoded as space", sort: " source_name", want: "src.name ASC NULLS LAST"},
+		{name: "unsigned", sort: "source_name", want: "src.name ASC NULLS LAST"},
+		{name: "descending", sort: "-source_name", want: "src.name DESC NULLS LAST"},
+		{name: "unsigned sort-only", sort: "duration", want: "(lm.left_at - lm.joined_at) ASC"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			sql, _, err := NewSearchLeftQueryObject(uuid.New()).WithSort(tt.sort).ToSQL()
+			require.NoError(t, err)
+
+			assertSQLContains(t, sql, "ORDER BY "+tt.want)
+			assert.NotContains(t, sql, "lm.left_at DESC")
 		})
 	}
 }
