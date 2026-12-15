@@ -244,3 +244,31 @@ func TestSearchLeftQuery_Sort(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchLeftQuery_WithSort_PrefixOptional(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		sort string
+		want string
+	}{
+		{name: "ascending", sort: "+source_name", want: "src.name ASC NULLS LAST"},
+		{name: "plus decoded as space", sort: " source_name", want: "src.name ASC NULLS LAST"},
+		{name: "unsigned", sort: "source_name", want: "src.name ASC NULLS LAST"},
+		{name: "descending", sort: "-source_name", want: "src.name DESC NULLS LAST"},
+		{name: "unsigned sort-only", sort: "duration", want: "(lm.left_at - lm.joined_at) ASC"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			sql, _, err := NewSearchLeftQueryObject(uuid.New()).WithSort(tt.sort).ToSQL()
+			require.NoError(t, err)
+
+			assertSQLContains(t, sql, "ORDER BY "+tt.want)
+			assert.NotContains(t, sql, "lm.left_at DESC")
+		})
+	}
+}
