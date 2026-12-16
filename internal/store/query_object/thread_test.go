@@ -494,6 +494,37 @@ func TestThreadQuery_WithUnreadFilter_NoOp(t *testing.T) {
 	}
 }
 
+func TestThreadQuery_WithQueuedFilter_RestrictsToSelfDialogWithQueue(t *testing.T) {
+	selfID := uuid.New()
+
+	sql, args, err := NewThreadQueryObject().WithQueuedFilter(selfID, true).ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "INNER JOIN im_thread.thread_dialog td on td.thread_id = t.id")
+	assertSQLContains(t, sql, "td.member_id =")
+	assertSQLContains(t, sql, "td.queue_id IS NOT NULL")
+	assert.Contains(t, argValues(args), selfID.String())
+}
+
+func TestThreadQuery_WithQueuedFilter_NoOp(t *testing.T) {
+	tests := []struct {
+		name   string
+		selfID uuid.UUID
+		queued bool
+	}{
+		{name: "queued not requested", selfID: uuid.New(), queued: false},
+		{name: "nil self", selfID: uuid.Nil, queued: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sql, _, err := NewThreadQueryObject().WithQueuedFilter(tt.selfID, tt.queued).ToSQL()
+			require.NoError(t, err)
+			assert.NotContains(t, sql, "queue_id IS NOT NULL")
+		})
+	}
+}
+
 // The members payload feeds ThreadMember.via (the gate a chat came through, WS-68):
 // dropping the key here silently empties the field for Get and Search.
 func TestThreadQuery_FullMembersLateral_CarriesVia(t *testing.T) {

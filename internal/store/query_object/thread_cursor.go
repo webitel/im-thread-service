@@ -95,10 +95,7 @@ func validKeysetValue(keyType, value string) bool {
 }
 
 func (q *threadQueryObject) normalizeKeysetSort(sort string) string {
-	if sort != "" && sort[0] != '+' && sort[0] != '-' {
-		sort = "+" + sort
-	}
-
+	sort = normalizeSortField(sort)
 	if len(sort) < 2 {
 		return DefaultThreadSort
 	}

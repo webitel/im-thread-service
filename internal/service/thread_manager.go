@@ -190,7 +190,8 @@ func (t *ThreadManagementService) Search(ctx context.Context, searchRequest *dto
 		WithoutDeletedAtFilter().
 		WithTagsFilter(searchRequest.SelfID, searchRequest.Tags...).
 		WithExcludeTagsFilter(searchRequest.SelfID, searchRequest.ExcludeTags...).
-		WithUnreadFilter(searchRequest.SelfID, searchRequest.Unread)
+		WithUnreadFilter(searchRequest.SelfID, searchRequest.Unread).
+		WithQueuedFilter(searchRequest.SelfID, searchRequest.Queued)
 
 	if err := query.ValidateKeyset(); err != nil {
 		return page, err

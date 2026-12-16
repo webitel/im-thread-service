@@ -299,13 +299,8 @@ func (q *searchLeftQueryObject) linkMembersLateral() {
 				       td_src.id, td_src.member_id, td_src.created_at, td_src.updated_at, td_src.thread_role
 				from %[2]s td_src
 				where td_src.thread_id = %[3]s.id
-				  and exists (
-				    select 1
-				    from im_message.messages msg_m
-				    where msg_m.thread_id = %[3]s.id
-				      and msg_m.sender_id = td_src.member_id
-				      and msg_m.created_at between lm.joined_at and lm.left_at
-				  )
+				  and td_src.created_at <= lm.left_at
+				  and (td_src.deleted_at is null or td_src.deleted_at >= lm.joined_at)
 				order by td_src.member_id, td_src.deleted_at desc nulls last
 			) %[1]s
 		) m on true
@@ -318,7 +313,7 @@ func (q *searchLeftQueryObject) linkLastMessageLateral() {
 	}
 
 	q.join |= searchLeftLinkLastMessageLateral
-	q.builder = q.builder.LeftJoin(`
+	q.builder = q.builder.LeftJoin(fmt.Sprintf(`
 		lateral (
 			select jsonb_build_object(
 				'id', msg_i.id,
@@ -333,10 +328,10 @@ func (q *searchLeftQueryObject) linkLastMessageLateral() {
 			where msg_i.thread_id = t.id
 			  and msg_i.created_at between lm.joined_at and lm.left_at
 			  and msg_i.deleted_at is null
-			order by msg_i.created_at desc
+			order by (msg_i.type = %d), msg_i.created_at desc
 			limit 1
 		) msg on true
-	`)
+	`, model.MessageTypeSystem))
 }
 
 func (q *searchLeftQueryObject) linkSource() {

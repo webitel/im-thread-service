@@ -52,6 +52,7 @@ type (
 		Tags         []string
 		ExcludeTags  []string
 		Unread       bool
+		Queued       bool
 		SystemCall   bool
 		Size         int
 		Sort         string
