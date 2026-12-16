@@ -21,6 +21,13 @@ const (
 	threadSourceRefAlias          string = "src"
 	threadQueueRefAlias           string = "qr"
 	threadQueueOwnerDialogAlias   string = "qtd"
+	threadCounterpartAlias        string = "cp"
+	threadLastContentMsgAlias     string = "lcm"
+
+	// webitelIssuer is the contact issuer of Webitel operators (internal users).
+	webitelIssuer string = "webitel"
+	// systemMessageType is model.MessageTypeSystem as stored in messages.type.
+	systemMessageType = int(model.MessageTypeSystem)
 )
 
 const (
@@ -32,6 +39,8 @@ const (
 	threadLinkVariables
 	threadLinkSource
 	threadLinkQueue
+	threadLinkCounterpart
+	threadLinkLastContentMessageLateral
 )
 
 // sourceSelectExpr renders the source column; it needs the joins from sourceJoinClauses.
@@ -56,7 +65,9 @@ type threadQueryObject struct {
 	// queueOwnerID resolves queue from this contact's thread_dialog row without
 	// filtering threads by it (Get with caller_id).
 	queueOwnerID uuid.UUID
-	keyset       *threadKeyset
+	// callerID is the searching contact; joined_at and counterpart logic are relative to it.
+	callerID uuid.UUID
+	keyset   *threadKeyset
 }
 
 func NewThreadQueryObject() *threadQueryObject {
@@ -112,6 +123,41 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 				case when %[1]s.queue_id is null then null
 				else jsonb_build_object('id', %[1]s.queue_id, 'name', %[1]s.name) end as queue
 			`, threadQueueRefAlias)
+		}
+
+		resolveJoinedAtJoin = func() int {
+			if q.selfScoped {
+				return threadLinkThreadDialog
+			}
+
+			return 0
+		}
+
+		resolveJoinedAtExpression = func() string {
+			switch {
+			case q.callerID == uuid.Nil:
+				return "null::timestamptz"
+			case q.selfScoped:
+				return threadThreadDialogAlias + ".created_at"
+			default:
+				return q.callerJoinedAtSubquery()
+			}
+		}
+
+		resolveCounterpartNameExpression = func() string {
+			if q.callerID == uuid.Nil {
+				return "null::text"
+			}
+
+			return threadCounterpartAlias + ".name"
+		}
+
+		resolveCounterpartNameJoin = func() int {
+			if q.callerID == uuid.Nil {
+				return 0
+			}
+
+			return threadLinkCounterpart
 		}
 
 		resolveQueueSortExpression = func() string {
@@ -214,6 +260,35 @@ func (q *threadQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			requiresJoin: threadLinkLastMessageLateral,
 			sortable:     false,
 			filterExpr:   "",
+		},
+		"last_content_msg": {
+			sqlExpr:      threadLastContentMsgAlias + ".last_content_msg",
+			aliasedExpr:  threadLastContentMsgAlias + ".last_content_msg as last_content_msg",
+			requiresJoin: threadLinkLastContentMessageLateral,
+			sortable:     false,
+			filterExpr:   "",
+		},
+		// joined_at is the caller's own join time (a rejoin yields a new thread_dialog row, so the newest
+		// active one counts); null when the caller is not an active member.
+		"joined_at": {
+			sqlExpr:      resolveJoinedAtExpression(),
+			aliasedExpr:  resolveJoinedAtExpression() + " as joined_at",
+			requiresJoin: resolveJoinedAtJoin(),
+			sortable:     true,
+			filterExpr:   "",
+			nullsLast:    true,
+			keyType:      "timestamptz",
+		},
+		// counterpart_name sorts by the per-reader display name of the thread's counterpart.
+		"counterpart_name": {
+			sqlExpr:      resolveCounterpartNameExpression(),
+			aliasedExpr:  "",
+			requiresJoin: resolveCounterpartNameJoin(),
+			sortable:     true,
+			filterExpr:   "",
+			nullsLast:    true,
+			sortOnly:     true,
+			keyType:      "text",
 		},
 		"last_msg_at": {
 			sqlExpr:      "msg.id",
@@ -318,6 +393,50 @@ func (q *threadQueryObject) EnsureJoins(requiredJoin int) {
 	if requiredJoin&threadLinkQueue != 0 {
 		q.linkQueue()
 	}
+
+	if requiredJoin&threadLinkCounterpart != 0 {
+		q.linkCounterpart()
+	}
+
+	if requiredJoin&threadLinkLastContentMessageLateral != 0 {
+		q.linkLastContentMessageLateral()
+	}
+}
+
+// WithCaller sets the searching contact. Call it before WithFields/WithKeyset so caller-relative
+// fields (joined_at) and sort keys (counterpart_name) resolve against it.
+func (q *threadQueryObject) WithCaller(callerID uuid.UUID) *threadQueryObject {
+	q.callerID = callerID
+
+	return q
+}
+
+// callerLiteral renders the caller id as a typed SQL literal; uuid.UUID cannot carry SQL.
+func (q *threadQueryObject) callerLiteral() string {
+	return fmt.Sprintf("'%s'::uuid", q.callerID.String())
+}
+
+func (q *threadQueryObject) callerJoinedAtSubquery() string {
+	return fmt.Sprintf(`(
+		select jd.created_at
+		from %s jd
+		where jd.thread_id = %s.id and jd.member_id = %s and jd.deleted_at is null
+		order by jd.created_at desc
+		limit 1
+	)`, ThreadDialogTable, threadAlias, q.callerLiteral())
+}
+
+// counterpartDisplayExpr renders the name the caller sees for the contact aliased contactAlias.
+// External callers (contact issuer other than webitel) see an operator's chat display name, falling
+// back to the real name, and never the operator's username or phone; webitel callers and everyone
+// else's counterparts are named by name, then username, then phone.
+func (q *threadQueryObject) counterpartDisplayExpr(contactAlias string) string {
+	return fmt.Sprintf(`case
+		when %[1]s.issuer_id = '%[2]s'
+			and coalesce(nullif((select ci.issuer_id from %[3]s ci where ci.id = %[4]s), ''), '%[2]s') <> '%[2]s'
+		then coalesce(nullif(%[1]s.chat_display_name, ''), nullif(%[1]s.name, ''))
+		else coalesce(nullif(%[1]s.name, ''), nullif(%[1]s.username, ''), nullif(%[1]s.phone, ''))
+	end`, contactAlias, webitelIssuer, ContactTable, q.callerLiteral())
 }
 
 func (q *threadQueryObject) WithIDFilter(ids ...uuid.UUID) *threadQueryObject {
@@ -388,6 +507,30 @@ func (q *threadQueryObject) WithSearchFilter(term string) *threadQueryObject {
 			)
 		)`, threadAlias, threadDirectSettingsAlias, ThreadDialogTable, ContactTable, ThreadVariables),
 		pattern, pattern, pattern, pattern, pattern,
+	)
+
+	return q
+}
+
+// WithCounterpartsSearchFilter matches term only against the display names of the other active
+// participants (bots included; the caller never matches itself). Subject, title and variables are
+// not searched. An empty term is a no-op.
+func (q *threadQueryObject) WithCounterpartsSearchFilter(term string) *threadQueryObject {
+	if term == "" || !utf8.ValidString(term) {
+		return q
+	}
+
+	q.builder = q.builder.Where(
+		fmt.Sprintf(`exists (
+			select 1
+			from %[2]s member
+			join %[3]s cpc on cpc.id = member.member_id
+			where member.thread_id = %[1]s.id
+			and member.deleted_at is null
+			and member.member_id <> %[4]s
+			and (%[5]s) ilike ?
+		)`, threadAlias, ThreadDialogTable, ContactTable, q.callerLiteral(), q.counterpartDisplayExpr("cpc")),
+		LikeContains(term),
 	)
 
 	return q
@@ -677,7 +820,26 @@ func (q *threadQueryObject) linkLastMessageLateral() {
 
 	q.join |= threadLinkLastMessageLateral
 
-	q.builder = q.builder.LeftJoin(`
+	q.builder = q.builder.LeftJoin(lastMessageLateral("last_msg", "msg", ""))
+}
+
+// linkLastContentMessageLateral joins the newest non-system message of the thread (alias lcm).
+func (q *threadQueryObject) linkLastContentMessageLateral() {
+	if q.join&threadLinkLastContentMessageLateral != 0 {
+		return
+	}
+
+	q.join |= threadLinkLastContentMessageLateral
+
+	q.builder = q.builder.LeftJoin(lastMessageLateral(
+		"last_content_msg", threadLastContentMsgAlias, fmt.Sprintf(" and m.type <> %d", systemMessageType),
+	))
+}
+
+// lastMessageLateral renders the lateral join of a thread's newest message as a JSON object named
+// column under joinAlias; extraWhere narrows which messages qualify.
+func lastMessageLateral(column, joinAlias, extraWhere string) string {
+	return fmt.Sprintf(`
 		lateral (
 			select
 				m.id,
@@ -748,14 +910,42 @@ func (q *threadQueryObject) linkLastMessageLateral() {
 						from im_message.message_errors e
 						where e.message_id = m.id
 					)
-				) as last_msg
+				) as %[1]s
 			from im_message.messages m
 			where m.thread_id = t.id
-			  and m.deleted_at is null
+			  and m.deleted_at is null%[3]s
 			order by m.id desc
 			limit 1
-		) as msg on true
-	`)
+		) as %[2]s on true
+	`, column, joinAlias, extraWhere)
+}
+
+// linkCounterpart resolves one counterpart per thread (alias cp, column name): an active member other
+// than the caller. Bots rank last, then counterparts of another issuer than the caller (the customer
+// for an operator, the operator for a customer), then the earliest joined.
+func (q *threadQueryObject) linkCounterpart() {
+	if q.join&threadLinkCounterpart != 0 {
+		return
+	}
+
+	q.join |= threadLinkCounterpart
+
+	display := q.counterpartDisplayExpr("c")
+
+	q.builder = q.builder.LeftJoin(fmt.Sprintf(`
+		lateral (
+			select %[1]s as name
+			from %[2]s d
+			join %[3]s c on c.id = d.member_id
+			where d.thread_id = %[4]s.id
+			  and d.deleted_at is null
+			  and d.member_id <> %[5]s
+			order by (%[1]s) is null, d.is_bot,
+				(c.issuer_id = (select ci.issuer_id from %[3]s ci where ci.id = %[5]s)),
+				d.created_at, d.id
+			limit 1
+		) %[6]s on true
+	`, display, ThreadDialogTable, ContactTable, threadAlias, q.callerLiteral(), threadCounterpartAlias))
 }
 
 func (q *threadQueryObject) linkVariables() {
