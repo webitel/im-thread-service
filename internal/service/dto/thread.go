@@ -45,6 +45,7 @@ type (
 		Kinds        []model.ThreadKind
 		Owners       uuid.UUIDs
 		Q            string
+		QScope       model.ThreadSearchQueryScope
 		SelfID       uuid.UUID
 		ContactIDs   uuid.UUIDs
 		Participants []ContactIdentity

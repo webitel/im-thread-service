@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/webitel/im-thread-service/internal/domain/model"
 	"github.com/webitel/im-thread-service/internal/service/dto"
 )
 
@@ -640,4 +641,160 @@ func TestThreadQuery_WithOffset_UsesRequestedSize(t *testing.T) {
 			assertSQLContains(t, sql, tt.offset)
 		})
 	}
+}
+
+// The tests below pin the WS-43 additions (joined_at, counterpart name sort, q_scope, last_content_msg).
+
+const testCallerID = "11111111-1111-1111-1111-111111111111"
+
+func searchQuery(fields []string, sort string) *threadQueryObject {
+	return NewThreadQueryObject().
+		WithCaller(uuid.MustParse(testCallerID)).
+		WithSubject().
+		WithFields(fields).
+		WithSearchFilter("abc").
+		WithLimit(20).
+		WithKeyset(sort, nil).
+		WithoutDeletedAtFilter().
+		WithContactIDFilter(uuid.MustParse(testCallerID))
+}
+
+func TestThreadQuery_JoinedAt_SelfScopedUsesDialogRow(t *testing.T) {
+	sql, _, err := searchQuery([]string{"id", "joined_at"}, "").ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "td.created_at as joined_at")
+	assert.NotContains(t, sql, "jd.created_at")
+}
+
+func TestThreadQuery_JoinedAt_NotSelfScopedUsesCallerSubquery(t *testing.T) {
+	sql, _, err := NewThreadQueryObject().
+		WithCaller(uuid.MustParse(testCallerID)).
+		WithFields([]string{"id", "joined_at"}).
+		WithAnyDialogScope().
+		ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "jd.member_id = '"+testCallerID+"'::uuid and jd.deleted_at is null order by jd.created_at desc limit 1")
+	assertSQLContains(t, sql, "as joined_at")
+}
+
+func TestThreadQuery_JoinedAt_NoCallerIsNull(t *testing.T) {
+	sql, _, err := NewThreadQueryObject().WithFields([]string{"id", "joined_at"}).ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "null::timestamptz as joined_at")
+}
+
+func TestThreadQuery_JoinedAt_SortableNullsLastWithKeyset(t *testing.T) {
+	cursorVal := "2026-12-16 10:00:00.123456+00"
+	cursor := &model.Cursor{ID: uuid.New(), Value: &cursorVal}
+
+	for _, dir := range []string{"+", "-"} {
+		q := NewThreadQueryObject().
+			WithCaller(uuid.MustParse(testCallerID)).
+			WithKeyset(dir+"joined_at", cursor).
+			WithContactIDFilter(uuid.MustParse(testCallerID))
+		require.NoError(t, q.ValidateKeyset())
+
+		sql, args, err := q.ToSQL()
+		require.NoError(t, err)
+
+		order := "ASC"
+		if dir == "-" {
+			order = "DESC"
+		}
+
+		assertSQLContains(t, sql, "ORDER BY td.created_at "+order+" NULLS LAST, t.id "+order)
+		assertSQLContains(t, sql, "cast($2 as timestamptz)")
+		assertSQLContains(t, sql, "td.created_at is null")
+		assert.Contains(t, argValues(args), cursorVal)
+	}
+}
+
+func TestThreadQuery_CounterpartName_SortNullsLastAndNotSelected(t *testing.T) {
+	sql, _, err := searchQuery(nil, "+counterpart_name").ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "ORDER BY cp.name ASC NULLS LAST, t.id ASC")
+	assertSQLContains(t, sql, "(cp.name)::text as sort_key")
+	assertSQLContains(t, sql, "d.member_id <> '"+testCallerID+"'::uuid")
+	// bots rank last, customers (other issuer) before same-issuer members
+	assertSQLContains(t, sql, "d.is_bot, (c.issuer_id = (select ci.issuer_id")
+	// external readers see an operator's chat display name and never its username/phone
+	assertSQLContains(t, sql, "then coalesce(nullif(c.chat_display_name, ''), nullif(c.name, ''))")
+	assert.NotContains(t, sql, "as counterpart_name")
+
+	desc, _, err := searchQuery(nil, "-counterpart_name").ToSQL()
+	require.NoError(t, err)
+	assertSQLContains(t, desc, "ORDER BY cp.name DESC NULLS LAST, t.id DESC")
+}
+
+func TestThreadQuery_CounterpartName_KeysetCursor(t *testing.T) {
+	val := "Alice"
+	q := NewThreadQueryObject().
+		WithCaller(uuid.MustParse(testCallerID)).
+		WithKeyset("+counterpart_name", &model.Cursor{ID: uuid.New(), Value: &val}).
+		WithContactIDFilter(uuid.MustParse(testCallerID))
+	require.NoError(t, q.ValidateKeyset())
+
+	sql, args, err := q.ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "cp.name > cast($2 as text)")
+	assertSQLContains(t, sql, "cp.name is null")
+	assert.Contains(t, argValues(args), "Alice")
+}
+
+func TestThreadQuery_CounterpartName_NoCallerSortsByNull(t *testing.T) {
+	sql, _, err := NewThreadQueryObject().WithKeyset("+counterpart_name", nil).ToSQL()
+	require.NoError(t, err)
+	// without a caller the key is null for every thread and no counterpart join is made
+	assertSQLContains(t, sql, "ORDER BY null::text ASC NULLS LAST")
+	assert.NotContains(t, sql, " cp on true")
+}
+
+func TestThreadQuery_CounterpartsScope_ExcludesCallerAndNonNameColumns(t *testing.T) {
+	sql, args, err := NewThreadQueryObject().
+		WithCaller(uuid.MustParse(testCallerID)).
+		WithCounterpartsSearchFilter("ann_").
+		ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "member.member_id <> '"+testCallerID+"'::uuid")
+	assertSQLContains(t, sql, "then coalesce(nullif(cpc.chat_display_name, ''), nullif(cpc.name, ''))")
+	assertSQLContains(t, sql, "ilike $1")
+	assert.NotContains(t, sql, "t.subject ilike")
+	assert.NotContains(t, sql, "ds.title")
+	assert.NotContains(t, sql, "thread_variables")
+	assert.NotContains(t, sql, "is_bot = false", "bots are counterparts")
+	assert.Equal(t, []string{`%ann\_%`}, argValues(args))
+}
+
+func TestThreadQuery_CounterpartsScope_EmptyTermNoOp(t *testing.T) {
+	sql, args, err := NewThreadQueryObject().
+		WithCaller(uuid.MustParse(testCallerID)).
+		WithCounterpartsSearchFilter("").
+		ToSQL()
+	require.NoError(t, err)
+
+	assert.NotContains(t, sql, "exists")
+	assert.Empty(t, args)
+}
+
+func TestThreadQuery_LastContentMsg_SkipsSystemMessagesAndKeepsLastMsg(t *testing.T) {
+	sql, _, err := NewThreadQueryObject().WithFields([]string{"id", "last_msg", "last_content_msg"}).ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "lcm.last_content_msg as last_content_msg")
+	assertSQLContains(t, sql, ") as last_content_msg from im_message.messages m where m.thread_id = t.id and m.deleted_at is null and m.type <> 4 order by m.id desc limit 1 ) as lcm on true")
+	// last_msg lateral keeps no type filter
+	assertSQLContains(t, sql, ") as last_msg from im_message.messages m where m.thread_id = t.id and m.deleted_at is null order by m.id desc limit 1 ) as msg on true")
+}
+
+func TestThreadQuery_LastContentMsg_OptIn(t *testing.T) {
+	sql, _, err := NewThreadQueryObject().ToSQL()
+	require.NoError(t, err)
+
+	assert.NotContains(t, sql, "last_content_msg")
 }

@@ -28,6 +28,8 @@ type (
 		Description     string                 `json:"description,omitempty" db:"description"`
 		Members         []*threadMemberRecord  `json:"members,omitempty" db:"members"`
 		LastMessage     *model.Message         `json:"last_msg,omitempty" db:"last_msg"`
+		LastContentMsg  *model.Message         `json:"last_content_msg,omitempty" db:"last_content_msg"`
+		JoinedAt        *time.Time             `json:"joined_at,omitempty" db:"joined_at"`
 		Variables       *model.ThreadVariables `json:"variables,omitempty" db:"variables"`
 		BotControllerID *uuid.UUID             `json:"bot_controller_id,omitempty" db:"bot_controller_id"`
 		OwnerBotID      *uuid.UUID             `json:"owner_bot_id,omitempty" db:"owner_bot_id"`
@@ -261,22 +263,24 @@ func mapThreadRecordToModel(record *threadRecord) (*model.Thread, error) {
 	}
 
 	thread := &model.Thread{
-		ID:              record.ID,
-		ThreadID:        threadID,
-		DomainID:        record.DomainID,
-		CreatedAt:       record.CreatedAt,
-		UpdatedAt:       record.UpdatedAt,
-		Kind:            record.Kind,
-		Subject:         record.Subject,
-		Description:     record.Description,
-		Members:         members,
-		LastMessage:     record.LastMessage,
-		Variables:       record.Variables,
-		BotControllerID: record.BotControllerID,
-		OwnerBotID:      record.OwnerBotID,
-		Source:          record.Source,
-		Queue:           record.Queue,
-		SortKey:         record.SortKey,
+		ID:                 record.ID,
+		ThreadID:           threadID,
+		DomainID:           record.DomainID,
+		CreatedAt:          record.CreatedAt,
+		UpdatedAt:          record.UpdatedAt,
+		Kind:               record.Kind,
+		Subject:            record.Subject,
+		Description:        record.Description,
+		Members:            members,
+		LastMessage:        record.LastMessage,
+		LastContentMessage: record.LastContentMsg,
+		JoinedAt:           record.JoinedAt,
+		Variables:          record.Variables,
+		BotControllerID:    record.BotControllerID,
+		OwnerBotID:         record.OwnerBotID,
+		Source:             record.Source,
+		Queue:              record.Queue,
+		SortKey:            record.SortKey,
 	}
 
 	if record.CRMContactID != nil {

@@ -170,13 +170,21 @@ func (t *ThreadManagementService) Search(ctx context.Context, searchRequest *dto
 	cursor := searchRequest.Cursor
 
 	query := queryobject.NewThreadQueryObject().
+		WithCaller(searchRequest.SelfID).
 		WithSubject().
 		WithFields(searchRequest.Fields).
 		WithIDFilter(searchRequest.IDs...).
 		WithDomainIDFilter(searchRequest.DomainIDs...).
 		WithKindFilter(searchRequest.Kinds...).
-		WithOwnerFilter(searchRequest.Owners...).
-		WithSearchFilter(searchRequest.Q).
+		WithOwnerFilter(searchRequest.Owners...)
+
+	if searchRequest.QScope == model.ThreadSearchQueryScopeCounterparts {
+		query = query.WithCounterpartsSearchFilter(searchRequest.Q)
+	} else {
+		query = query.WithSearchFilter(searchRequest.Q)
+	}
+
+	query = query.
 		WithLimit(searchRequest.Size).
 		WithKeyset(searchRequest.Sort, cursor).
 		WithoutDeletedAtFilter().

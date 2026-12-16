@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -185,5 +186,36 @@ func TestSearch_Cursor(t *testing.T) {
 			require.Equal(t, codes.InvalidArgument, errors.Code(err))
 			require.Nil(t, store.lastQueryObject)
 		})
+	}
+}
+
+func TestSearch_QScope(t *testing.T) {
+	t.Parallel()
+
+	selfID := uuid.New()
+
+	for scope, wantCounterparts := range map[model.ThreadSearchQueryScope]bool{
+		model.ThreadSearchQueryScopeAll:          false,
+		model.ThreadSearchQueryScopeCounterparts: true,
+	} {
+		threads := &fakeThreadStore{}
+		svc := &ThreadManagementService{
+			uow:      fakeUnitOfWork{threadStore: threads},
+			tagHooks: &fakeTagHooks{},
+			logger:   slog.Default(),
+		}
+
+		_, err := svc.Search(context.Background(), &dto.ThreadSearchRequest{
+			DomainIDs: []int{1}, SelfID: selfID, Q: "ann", QScope: scope,
+		})
+		require.NoError(t, err)
+
+		sql, _, err := threads.lastQueryObject.ToSQL()
+		require.NoError(t, err)
+
+		sql = strings.ReplaceAll(sql, " ", "")
+
+		require.Equal(t, wantCounterparts, strings.Contains(sql, "member.member_id<>"))
+		require.Equal(t, !wantCounterparts, strings.Contains(sql, "t.subjectilike"))
 	}
 }
