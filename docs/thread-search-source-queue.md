@@ -116,8 +116,10 @@ was regenerated from that local branch (`buf/`, `Makefile` unchanged).
 - `Get` with `caller_id` calls `WithQueueOwner(caller)`: `queue` (when
   requested via `fields`) is resolved from the caller's own `thread_dialog`
   row through a `LEFT JOIN … qtd` (`deleted_at is null`). It never filters the
-  thread out (a preview owner without a member row gets `queue = null`) and
-  never multiplies rows, because `(domain_id, thread_id, member_id)` is unique.
+  thread out (a preview owner without a member row gets `queue = null`). Note that `(domain_id, thread_id, member_id)` is **not**
+  unique any more (the unique index was dropped in migration `20260423120000`,
+  a rejoin adds a new row), so the `qtd` join is restricted to active rows
+  (`deleted_at is null`) rather than relying on uniqueness.
 - Queries with no caller (`Get` without `caller_id`, bot control) select
   `null::jsonb as queue` without a join.
 - Defaults: `source` is in `DefaultFields()` for every query (Search, Get, bot
