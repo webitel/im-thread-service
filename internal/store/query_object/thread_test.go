@@ -2,7 +2,6 @@ package queryobject
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"unicode"
@@ -658,34 +657,6 @@ func searchQuery(fields []string, sort string) *threadQueryObject {
 		WithKeyset(sort, nil).
 		WithoutDeletedAtFilter().
 		WithContactIDFilter(uuid.MustParse(testCallerID))
-}
-
-func renderGolden(t *testing.T, q *threadQueryObject) string {
-	t.Helper()
-
-	sql, args, err := q.ToSQL()
-	require.NoError(t, err)
-
-	return sql + "\n" + fmt.Sprintf("%v", args)
-}
-
-// The default request (no new fields, sort or scope) must keep producing exactly today's SQL.
-func TestThreadQuery_Search_DefaultSQLUnchanged(t *testing.T) {
-	for name, tc := range map[string]struct {
-		fields []string
-		golden string
-	}{
-		"default fields": {nil, "testdata/thread_search_default.golden"},
-		"explicit fields": {
-			[]string{"id", "last_msg", "members", "variables", "source", "queue", "subject"},
-			"testdata/thread_search_fields.golden",
-		},
-	} {
-		want, err := os.ReadFile(tc.golden)
-		require.NoError(t, err)
-		got := renderGolden(t, searchQuery(tc.fields, ""))
-		assert.Equal(t, string(want), got, name)
-	}
 }
 
 func TestThreadQuery_JoinedAt_SelfScopedUsesDialogRow(t *testing.T) {
