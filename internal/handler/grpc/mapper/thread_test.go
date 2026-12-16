@@ -412,3 +412,40 @@ func TestConvertThreadSearchCursor_RoundTrip(t *testing.T) {
 	require.Equal(t, in.ID.String(), out.GetId())
 	require.Nil(t, out.Value)
 }
+
+func TestConvertSearch_QScope(t *testing.T) {
+	self := uuid.NewString()
+	c := &ThreadInConverter{}
+
+	def, err := c.ConvertSearch(&impb.ThreadSearchRequest{SelfId: self})
+	require.NoError(t, err)
+	require.Equal(t, model.ThreadSearchQueryScopeAll, def.QScope)
+
+	cp, err := c.ConvertSearch(&impb.ThreadSearchRequest{
+		SelfId: self,
+		QScope: impb.ThreadSearchQueryScope_THREAD_SEARCH_QUERY_SCOPE_COUNTERPARTS,
+	})
+	require.NoError(t, err)
+	require.Equal(t, model.ThreadSearchQueryScopeCounterparts, cp.QScope)
+}
+
+func TestConvertToThread_JoinedAtAndLastContentMsg(t *testing.T) {
+	c := &ThreadOutConverter{}
+	id := uuid.New()
+
+	plain := c.ConvertToThread(&model.Thread{ID: id})
+	require.Zero(t, plain.GetJoinedAt())
+	require.Nil(t, plain.GetLastContentMsg())
+
+	joined := time.UnixMilli(1_700_000_000_123)
+	msgID := uuid.New()
+	got := c.ConvertToThread(&model.Thread{
+		ID:                 id,
+		JoinedAt:           &joined,
+		LastContentMessage: &model.Message{ID: msgID, Body: "hi"},
+	})
+	require.Equal(t, int64(1_700_000_000_123), got.GetJoinedAt())
+	require.Equal(t, msgID.String(), got.GetLastContentMsg().GetId())
+	require.Equal(t, id.String(), got.GetLastContentMsg().GetThreadId())
+	require.Nil(t, got.GetLastMsg())
+}

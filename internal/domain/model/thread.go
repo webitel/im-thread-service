@@ -72,6 +72,10 @@ type Thread struct {
 
 	LastMessageID uuid.UUID `json:"last_message_id" db:"last_message_id"`
 	LastMessage   *Message  `json:"last_msg,omitempty" db:"last_msg"`
+	// LastContentMessage is the last non-system message of the thread.
+	LastContentMessage *Message `json:"last_content_msg,omitempty" db:"last_content_msg"`
+	// JoinedAt is when the requesting caller joined the thread. Nil if the caller is not a member.
+	JoinedAt *time.Time `json:"joined_at,omitempty" db:"joined_at"`
 
 	Variables *ThreadVariables `json:"variables,omitempty" db:"variables"`
 
@@ -144,3 +148,13 @@ func (t *Thread) PullEvents() []event.Base {
 
 	return events
 }
+
+// ThreadSearchQueryScope restricts what a thread search text query (q) matches.
+type ThreadSearchQueryScope int
+
+const (
+	// ThreadSearchQueryScopeAll matches subject, members, variables, etc. (default).
+	ThreadSearchQueryScopeAll ThreadSearchQueryScope = iota
+	// ThreadSearchQueryScopeCounterparts matches only the other participants (not the caller) by display name.
+	ThreadSearchQueryScopeCounterparts
+)

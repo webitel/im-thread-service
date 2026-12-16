@@ -66,6 +66,7 @@ func (s *ThreadInConverter) ConvertSearch(in *impb.ThreadSearchRequest) (*dto.Th
 	return &dto.ThreadSearchRequest{
 		Fields:       in.GetFields(),
 		Q:            in.GetQ(),
+		QScope:       convertQueryScope(in.GetQScope()),
 		Sort:         in.GetSort(),
 		Page:         int(in.GetPage()),
 		Cursor:       cursor,
@@ -82,6 +83,14 @@ func (s *ThreadInConverter) ConvertSearch(in *impb.ThreadSearchRequest) (*dto.Th
 		Unread:       in.GetUnread(),
 		SystemCall:   in.GetSystemCall(),
 	}, nil
+}
+
+func convertQueryScope(in impb.ThreadSearchQueryScope) model.ThreadSearchQueryScope {
+	if in == impb.ThreadSearchQueryScope_THREAD_SEARCH_QUERY_SCOPE_COUNTERPARTS {
+		return model.ThreadSearchQueryScopeCounterparts
+	}
+
+	return model.ThreadSearchQueryScopeAll
 }
 
 // threadSearchCursorFromProto maps the proto search cursor to its model form; nil means the first page.
@@ -301,36 +310,50 @@ func (s *ThreadInConverter) convertMemberRole(in impb.ThreadRole) model.ThreadRo
 
 type ThreadOutConverter struct{}
 
+// convertThreadHistoryMessage maps a thread preview message; nil in, nil out
+// (also nil when its metadata cannot be converted).
+func convertThreadHistoryMessage(threadID uuid.UUID, message *model.Message) *impb.HistoryMessage {
+	if message == nil {
+		return nil
+	}
+
+	msgMd, err := structpb.NewStruct(message.Metadata)
+	if err != nil {
+		return nil
+	}
+
+	return &impb.HistoryMessage{
+		Id:          message.ID.String(),
+		ThreadId:    threadID.String(),
+		SenderId:    message.SenderID.String(),
+		Type:        int32(message.Type),
+		Body:        message.Body,
+		Metadata:    msgMd,
+		CreatedAt:   message.CreatedAtUnixMillis(),
+		UpdatedAt:   message.UpdatedAtUnixMillis(),
+		Documents:   mapDocs(message.Documents),
+		Images:      mapImages(message.Images),
+		Location:    mapLocation(message.Location),
+		Contact:     mapContact(message.Contact),
+		System:      mapSystem(message.System),
+		Interactive: mapInteractive(message.Interactive),
+		Failures:    mapDeliveryFailures(message.Failures),
+	}
+}
+
 func (s *ThreadOutConverter) ConvertToThread(source *model.Thread) *impb.Thread {
 	if source == nil {
 		return nil
 	}
 
-	var lastMsg *impb.HistoryMessage
+	lastMsg := convertThreadHistoryMessage(source.ID, source.LastMessage)
+	if source.LastMessage != nil && lastMsg == nil {
+		return nil
+	}
 
-	if message := source.LastMessage; message != nil {
-		msgMd, err := structpb.NewStruct(message.Metadata)
-		if err != nil {
-			return nil
-		}
-
-		lastMsg = &impb.HistoryMessage{
-			Id:          message.ID.String(),
-			ThreadId:    source.ID.String(),
-			SenderId:    message.SenderID.String(),
-			Type:        int32(message.Type),
-			Body:        message.Body,
-			Metadata:    msgMd,
-			CreatedAt:   message.CreatedAtUnixMillis(),
-			UpdatedAt:   message.UpdatedAtUnixMillis(),
-			Documents:   mapDocs(message.Documents),
-			Images:      mapImages(message.Images),
-			Location:    mapLocation(message.Location),
-			Contact:     mapContact(message.Contact),
-			System:      mapSystem(message.System),
-			Interactive: mapInteractive(message.Interactive),
-			Failures:    mapDeliveryFailures(message.Failures),
-		}
+	lastContentMsg := convertThreadHistoryMessage(source.ID, source.LastContentMessage)
+	if source.LastContentMessage != nil && lastContentMsg == nil {
+		return nil
 	}
 
 	var vars *impb.ThreadVariables
@@ -339,20 +362,25 @@ func (s *ThreadOutConverter) ConvertToThread(source *model.Thread) *impb.Thread 
 	}
 
 	thread := &impb.Thread{
-		Id:           source.ID.String(),
-		DomainId:     int32(source.DomainID),
-		CreatedAt:    source.CreatedAtUnix(),
-		UpdatedAt:    source.UpdatedAtUnix(),
-		Kind:         impb.ThreadKind(source.Kind),
-		Subject:      source.Subject,
-		Description:  source.Description,
-		Members:      s.convertThreadMembers(source.Members, source.BotControllerID),
-		LastMsg:      lastMsg,
-		Variables:    vars,
-		UnreadCount:  int32(source.UnreadCount),
-		Tags:         s.convertThreadTags(source.Tags),
-		ReadStates:   convertMemberReadStates(source.ReadStates),
-		CrmContactId: source.CRMContactID,
+		Id:             source.ID.String(),
+		DomainId:       int32(source.DomainID),
+		CreatedAt:      source.CreatedAtUnix(),
+		UpdatedAt:      source.UpdatedAtUnix(),
+		Kind:           impb.ThreadKind(source.Kind),
+		Subject:        source.Subject,
+		Description:    source.Description,
+		Members:        s.convertThreadMembers(source.Members, source.BotControllerID),
+		LastMsg:        lastMsg,
+		LastContentMsg: lastContentMsg,
+		Variables:      vars,
+		UnreadCount:    int32(source.UnreadCount),
+		Tags:           s.convertThreadTags(source.Tags),
+		ReadStates:     convertMemberReadStates(source.ReadStates),
+		CrmContactId:   source.CRMContactID,
+	}
+
+	if source.JoinedAt != nil && !source.JoinedAt.IsZero() {
+		thread.JoinedAt = source.JoinedAt.UnixMilli()
 	}
 
 	if source.ThreadID != uuid.Nil && source.ThreadID != source.ID {
