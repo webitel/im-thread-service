@@ -520,6 +520,20 @@ func (q *threadQueryObject) WithUnreadFilter(selfID uuid.UUID, unread bool) *thr
 	return q
 }
 
+// WithQueuedFilter narrows results to threads the selfID contact received from a contact center queue.
+// If selfID is Nil or queued is false, the filter is silently ignored.
+func (q *threadQueryObject) WithQueuedFilter(selfID uuid.UUID, queued bool) *threadQueryObject {
+	if selfID == uuid.Nil || !queued {
+		return q
+	}
+
+	q.EnsureJoins(threadLinkThreadDialog)
+	q.builder = q.builder.Where(squirrel.Eq{threadThreadDialogAlias + ".member_id": selfID})
+	q.builder = q.builder.Where(squirrel.NotEq{threadThreadDialogAlias + ".queue_id": nil})
+
+	return q
+}
+
 func (q *threadQueryObject) WithParticipantsFilter(selfID uuid.UUID, domainIDs []int, participants ...dto.ContactIdentity) *threadQueryObject {
 	if selfID == uuid.Nil || len(participants) == 0 {
 		return q
