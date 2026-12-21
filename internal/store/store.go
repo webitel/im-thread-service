@@ -378,9 +378,11 @@ type ThreadMergeStore interface {
 	// toThreadID; tags the target already has are kept once.
 	CopyTags(ctx context.Context, fromThreadID, fromContactID, toThreadID, toContactID uuid.UUID) error
 	// MergeThreadData moves what the absorbed thread knows into the survivor
-	// without overriding it: thread variables only for keys the survivor
-	// lacks, the CRM contact only when the survivor has no binding, and the
-	// union of the CRM contact candidates.
+	// without overriding it: thread-level variables only for keys the survivor
+	// lacks, the variables of the conversation closed by the merge onto the
+	// survivor's open conversation (skipped when it has none), the CRM contact
+	// only when the survivor has no binding, and the union of the CRM contact
+	// candidates.
 	MergeThreadData(ctx context.Context, absorbedThreadID, survivorThreadID uuid.UUID) error
 	// Record stores the merge; a thread already absorbed is left as it is.
 	Record(ctx context.Context, merge *model.ThreadMerge) error

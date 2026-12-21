@@ -221,17 +221,8 @@ func (s *threadMergeStore) MergeThreadData(ctx context.Context, absorbedThreadID
 
 	args := pgx.NamedArgs{"AbsorbedID": absorbedThreadID, "SurvivorID": survivorThreadID}
 
-	// Survivor keys win: the absorbed variables only fill the gaps.
-	const variables = `
-		insert into im_thread.thread_variables (thread_id, variables)
-		select @SurvivorID, a.variables
-		from im_thread.thread_variables a
-		where a.thread_id = @AbsorbedID
-		on conflict (thread_id) do update
-		set variables = excluded.variables || im_thread.thread_variables.variables`
-
-	if _, err := s.db.Exec(ctx, variables, args); err != nil {
-		return errors.Internal("merging thread variables", errors.WithCause(err), errors.WithID(op))
+	if err := s.mergeVariables(ctx, absorbedThreadID, survivorThreadID); err != nil {
+		return err
 	}
 
 	// Only a survivor without any binding takes the CRM contact: a source set
@@ -261,6 +252,54 @@ func (s *threadMergeStore) MergeThreadData(ctx context.Context, absorbedThreadID
 
 	if _, err := s.db.Exec(ctx, candidates, args); err != nil {
 		return errors.Internal("merging thread contact candidates", errors.WithCause(err), errors.WithID(op))
+	}
+
+	return nil
+}
+
+// mergeVariables carries the thread-level variables and those of the
+// conversation closed by this merge; survivor keys win in both.
+func (s *threadMergeStore) mergeVariables(ctx context.Context, absorbedThreadID, survivorThreadID uuid.UUID) error {
+	const op = "postgres.thread_merge_store.merge_variables"
+
+	args := pgx.NamedArgs{
+		"AbsorbedID": absorbedThreadID,
+		"SurvivorID": survivorThreadID,
+		"Reason":     model.ConversationCloseReasonThreadMerged,
+	}
+
+	// Survivor keys win: the absorbed variables only fill the gaps.
+	const variables = `
+		insert into im_thread.thread_variables (thread_id, variables)
+		select @SurvivorID, a.variables
+		from im_thread.thread_variables a
+		where a.thread_id = @AbsorbedID and a.conversation_id is null
+		on conflict (thread_id, conversation_id) do update
+		set variables = excluded.variables || im_thread.thread_variables.variables`
+
+	if _, err := s.db.Exec(ctx, variables, args); err != nil {
+		return errors.Internal("merging thread variables", errors.WithCause(err), errors.WithID(op))
+	}
+
+	// Only the conversation closed by this merge continues: it lands on the
+	// survivor's open one, and without an open one nothing is carried over.
+	const conversations = `
+		insert into im_thread.thread_variables (thread_id, conversation_id, variables)
+		select @SurvivorID, t.id, a.variables
+		from (
+			select v.variables
+			from im_thread.conversation c
+			join im_thread.thread_variables v on v.conversation_id = c.id
+			where c.thread_id = @AbsorbedID and c.close_reason = @Reason
+			order by c.closed_at desc, c.id desc
+			limit 1
+		) a
+		join im_thread.conversation t on t.thread_id = @SurvivorID and t.closed_at is null
+		on conflict (thread_id, conversation_id) do update
+		set variables = excluded.variables || im_thread.thread_variables.variables`
+
+	if _, err := s.db.Exec(ctx, conversations, args); err != nil {
+		return errors.Internal("merging conversation variables", errors.WithCause(err), errors.WithID(op))
 	}
 
 	return nil
