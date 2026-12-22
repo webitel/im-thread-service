@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	requireChannelParam = "require_channel"
-	chatChannelName     = "chat"
+	requireChannelParam   = "require_channel"
+	requireReferenceParam = "require_reference"
+	chatChannelName       = "chat"
 )
 
 type AttachmentProcessor interface {
@@ -36,9 +37,9 @@ type AttachmentProcessor interface {
 }
 
 type MediaProcessor interface {
-	Process(ctx context.Context, domainID int64, items []AttachmentProcessor) error
+	Process(ctx context.Context, domainID int64, owner string, items []AttachmentProcessor) error
 	FetchFileLinks(ctx context.Context, domainID int64, itemsWithID []AttachmentProcessor) <-chan fetchLinksResult
-	FetchFileLinksWithMetadata(ctx context.Context, domainID int64, filesWithID []AttachmentProcessor) (storageFilesResponse, error)
+	FetchFileLinksWithMetadata(ctx context.Context, domainID int64, owner string, filesWithID []AttachmentProcessor) (storageFilesResponse, error)
 }
 
 type storageProcessor struct {
@@ -49,7 +50,7 @@ func NewMediaProcessor(client *storageclient.Client) MediaProcessor {
 	return &storageProcessor{client: client}
 }
 
-func (p *storageProcessor) Process(ctx context.Context, domainID int64, items []AttachmentProcessor) error {
+func (p *storageProcessor) Process(ctx context.Context, domainID int64, owner string, items []AttachmentProcessor) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -63,7 +64,7 @@ func (p *storageProcessor) Process(ctx context.Context, domainID int64, items []
 	}
 
 	// statChan := p.statFile(ctx, itemsWithID)
-	uploadChan := p.uploadFile(ctx, domainID, itemsWithURL)
+	uploadChan := p.uploadFile(ctx, domainID, owner, itemsWithURL)
 
 	var isUploadFinished bool
 	for !isUploadFinished {
@@ -98,7 +99,7 @@ type storageFilesResponse struct {
 	FilesMetadata map[int64]*fileMetadata
 }
 
-func (p *storageProcessor) FetchFileLinksWithMetadata(ctx context.Context, domainID int64, filesWithID []AttachmentProcessor) (storageFilesResponse, error) {
+func (p *storageProcessor) FetchFileLinksWithMetadata(ctx context.Context, domainID int64, owner string, filesWithID []AttachmentProcessor) (storageFilesResponse, error) {
 	if len(filesWithID) == 0 {
 		return storageFilesResponse{FilesMetadata: make(map[int64]*fileMetadata)}, nil
 	}
@@ -126,7 +127,10 @@ func (p *storageProcessor) FetchFileLinksWithMetadata(ctx context.Context, domai
 				Action:   "download",
 				Source:   "file",
 				Metadata: true,
-				Query:    map[string]string{requireChannelParam: chatChannelName},
+				Query: map[string]string{
+					requireChannelParam:   chatChannelName,
+					requireReferenceParam: owner,
+				},
 			})
 			if err != nil {
 				if st, ok := status.FromError(err); ok {
@@ -220,7 +224,7 @@ func (p *storageProcessor) FetchFileLinks(ctx context.Context, domainID int64, i
 	return resultChan
 }
 
-func (p *storageProcessor) uploadFile(ctx context.Context, domainID int64, itemsWithURL []AttachmentProcessor) <-chan error {
+func (p *storageProcessor) uploadFile(ctx context.Context, domainID int64, owner string, itemsWithURL []AttachmentProcessor) <-chan error {
 	resultChan := make(chan error, 1)
 
 	go func() {
@@ -238,6 +242,7 @@ func (p *storageProcessor) uploadFile(ctx context.Context, domainID int64, items
 				DomainId: domainID,
 				Name:     item.GetName(),
 				Mime:     item.GetMimeType(),
+				Uuid:     owner,
 				Channel:  storage.UploadFileChannel_ChatChannel,
 			})
 			if err != nil {

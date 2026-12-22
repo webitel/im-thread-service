@@ -213,7 +213,7 @@ func (f *countingProvidersAdapter) SendMessage(_ context.Context, msg *model.Mes
 
 type countingMediaProcessor struct{ processCalls int }
 
-func (f *countingMediaProcessor) Process(context.Context, int64, []AttachmentProcessor) error {
+func (f *countingMediaProcessor) Process(context.Context, int64, string, []AttachmentProcessor) error {
 	f.processCalls++
 
 	return nil
@@ -226,7 +226,7 @@ func (f *countingMediaProcessor) FetchFileLinks(context.Context, int64, []Attach
 	return ch
 }
 
-func (f *countingMediaProcessor) FetchFileLinksWithMetadata(context.Context, int64, []AttachmentProcessor) (storageFilesResponse, error) {
+func (f *countingMediaProcessor) FetchFileLinksWithMetadata(context.Context, int64, string, []AttachmentProcessor) (storageFilesResponse, error) {
 	return storageFilesResponse{FilesMetadata: make(map[int64]*fileMetadata)}, nil
 }
 
