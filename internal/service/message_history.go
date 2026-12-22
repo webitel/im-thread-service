@@ -96,12 +96,16 @@ func (s *MessageHistoryService) Search(ctx context.Context, hmiDTO *dto.HistoryM
 		query = query.WithCallerLimitation(hmiDTO.CallerID, hmiDTO.ThreadIDs)
 	}
 
+	if len(hmiDTO.ThreadIDs) == 0 {
+		query = query.WithSurvivorThread()
+	}
+
 	historyMessages, err := s.messageHistoryStore.Search(ctx, query)
 	if err != nil {
 		return nil, queryobject.PageInfo[queryobject.MessageHistoryCursor]{}, err
 	}
 
-	markOriginThreads(historyMessages, hmiDTO.ThreadIDs)
+	replaceAbsorbedThreads(historyMessages, hmiDTO.ThreadIDs)
 
 	pageInfo, err := query.BuildPageInfo(&historyMessages, func(m *model.Message) (queryobject.MessageHistoryCursor, error) {
 		return queryobject.MessageHistoryCursor{
@@ -116,7 +120,7 @@ func (s *MessageHistoryService) Search(ctx context.Context, hmiDTO *dto.HistoryM
 }
 
 // withThreadIDField makes sure thread_id is read when the history is scoped
-// to threads: it tells a message of an absorbed thread (see markOriginThreads).
+// to threads: it tells a message of an absorbed thread (see replaceAbsorbedThreads).
 func withThreadIDField(fields []string, threadIDs []uuid.UUID) []string {
 	if len(fields) == 0 || len(threadIDs) == 0 || slices.Contains(fields, "thread_id") {
 		return fields
@@ -125,21 +129,29 @@ func withThreadIDField(fields []string, threadIDs []uuid.UUID) []string {
 	return append(slices.Clone(fields), "thread_id")
 }
 
-// markOriginThreads sets OriginThreadID on the messages that come from a
-// thread absorbed into a requested one by a contact merge (the thread filter
-// follows thread_merge): they keep their own thread_id and seq.
-func markOriginThreads(messages []*model.Message, requested []uuid.UUID) {
-	if len(requested) == 0 {
-		return
-	}
-
+// replaceAbsorbedThreads returns the messages of a thread absorbed by a contact
+// merge under the thread the caller can open: the requested one, or without a
+// thread filter the last survivor they are an active member of; without one the
+// message stays in its own thread. The thread a message was posted in moves to
+// OriginThreadID; seq stays the one of that thread.
+func replaceAbsorbedThreads(messages []*model.Message, requested []uuid.UUID) {
 	for _, m := range messages {
 		if m == nil || m.ThreadID == uuid.Nil || slices.Contains(requested, m.ThreadID) {
 			continue
 		}
 
+		target := m.SurvivorThreadID
+		if len(requested) > 0 {
+			target = &requested[0]
+		}
+
+		if target == nil {
+			continue
+		}
+
 		origin := m.ThreadID
 		m.OriginThreadID = &origin
+		m.ThreadID = *target
 	}
 }
 
@@ -174,12 +186,16 @@ func (s *MessageHistoryService) SearchMessages(ctx context.Context, req *dto.Sea
 		WithCursor(req.Cursor).
 		WithSystemMessageAllowList(req.SystemMessageAllowListTypes)
 
+	if len(req.ThreadIDs) == 0 {
+		query = query.WithSurvivorThread()
+	}
+
 	messages, err := s.messageHistoryStore.Search(ctx, query)
 	if err != nil {
 		return nil, empty, err
 	}
 
-	markOriginThreads(messages, req.ThreadIDs)
+	replaceAbsorbedThreads(messages, req.ThreadIDs)
 
 	pageInfo, err := query.BuildPageInfo(&messages, func(m *model.Message) (queryobject.MessageHistoryCursor, error) {
 		return queryobject.MessageHistoryCursor{

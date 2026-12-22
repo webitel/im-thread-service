@@ -110,6 +110,7 @@ type MessageHistoryQuery struct {
 	base         sq.SelectBuilder
 	fields       []string
 	callerID     uuid.UUID
+	readSurvivor bool
 	paginatorCfg Config[MessageHistoryCursor]
 
 	pag *SquirrelPaginator[MessageHistoryCursor]
@@ -279,6 +280,14 @@ func (q *MessageHistoryQuery) WithCallerLimitation(callerID uuid.UUID, threadIDs
 	return q
 }
 
+// WithSurvivorThread also selects survivor_thread_id, the thread an absorbed
+// message is shown in to the caller (see survivorColumn).
+func (q *MessageHistoryQuery) WithSurvivorThread() *MessageHistoryQuery {
+	q.readSurvivor = true
+
+	return q
+}
+
 func (q *MessageHistoryQuery) WithLimit(limit int) *MessageHistoryQuery {
 	if limit > 0 && limit <= 100 {
 		q.paginatorCfg.Limit = uint64(limit)
@@ -288,6 +297,11 @@ func (q *MessageHistoryQuery) WithLimit(limit int) *MessageHistoryQuery {
 }
 
 func (q *MessageHistoryQuery) ToSQL() (string, []any, error) {
+	if q.readSurvivor {
+		q.base = q.base.Column(survivorColumn(q.callerID))
+		q.readSurvivor = false
+	}
+
 	if len(q.fields) == 0 {
 		q.fields = defaultFields
 	}

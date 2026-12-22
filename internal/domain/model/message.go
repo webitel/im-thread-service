@@ -87,8 +87,14 @@ type Message struct {
 	RetryOf *uuid.UUID `json:"retry_of,omitempty" db:"-"`
 
 	// OriginThreadID is set by history reads on a message of a thread absorbed
-	// into the requested one by a contact merge: the thread it was posted in.
+	// by a contact merge: the thread it was posted in, while ThreadID is the
+	// requested thread or SurvivorThreadID.
 	OriginThreadID *uuid.UUID `json:"origin_thread_id,omitempty" db:"-"`
+
+	// SurvivorThreadID is the last thread the message's own thread was merged
+	// into that the caller is an active member of; nil when there is none or the
+	// read did not ask for it.
+	SurvivorThreadID *uuid.UUID `json:"-" db:"survivor_thread_id"`
 
 	ReplyToExternalID string          `json:"reply_to_external_id,omitempty" db:"-"`
 	ThreadID          uuid.UUID       `json:"thread_id" db:"thread_id"`

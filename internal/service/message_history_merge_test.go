@@ -47,7 +47,7 @@ func TestMessageHistoryService_MergedThreads(t *testing.T) {
 		assert.Nil(t, messages[0].OriginThreadID, "a message of the requested thread has no origin")
 		require.NotNil(t, messages[1].OriginThreadID)
 		assert.Equal(t, absorbed, *messages[1].OriginThreadID)
-		assert.Equal(t, absorbed, messages[1].ThreadID, "an absorbed message keeps its own thread")
+		assert.Equal(t, survivor, messages[1].ThreadID, "an absorbed message is returned under the requested thread")
 	}
 
 	t.Run("search", func(t *testing.T) {

@@ -15,6 +15,7 @@ type MessageSearchQuery struct {
 	base         sq.SelectBuilder
 	fields       []string
 	callerID     uuid.UUID
+	readSurvivor bool
 	paginatorCfg Config[MessageHistoryCursor]
 
 	pag *SquirrelPaginator[MessageHistoryCursor]
@@ -111,6 +112,9 @@ func (q *MessageSearchQuery) WithSystemMessageAllowList(allowedTypes []string) *
 	return q
 }
 
+// WithCallerScope lets an active member search what the thread history shows
+// them: the whole thread and the threads absorbed into it, also messages older
+// than the membership. A closed membership covers only its own period.
 func (q *MessageSearchQuery) WithCallerScope(callerID uuid.UUID) *MessageSearchQuery {
 	if callerID == uuid.Nil {
 		return q
@@ -118,16 +122,16 @@ func (q *MessageSearchQuery) WithCallerScope(callerID uuid.UUID) *MessageSearchQ
 
 	q.callerID = callerID
 
-	q.base = q.base.Where(`
-		exists (
+	q.base = q.base.Where(sq.Or{
+		memberThreadsFilter("thread_id", callerID),
+		sq.Expr(CompactSQL(`exists (
 			select 1
 			from `+ThreadDialogTable+` acl
 			where acl.thread_id = v_messages.thread_id
 			and acl.member_id = ?::uuid
-			and v_messages.created_at >= acl.created_at
-			and (acl.deleted_at is null or v_messages.created_at <= acl.deleted_at)
-		)
-	`, callerID)
+			and v_messages.created_at between acl.created_at and acl.deleted_at
+		)`), callerID),
+	})
 
 	return q
 }
@@ -153,6 +157,14 @@ func (q *MessageSearchQuery) WithCursor(cursor *dto.HistoryMessageCursor) *Messa
 	return q
 }
 
+// WithSurvivorThread also selects survivor_thread_id, the thread an absorbed
+// message is shown in to the caller (see survivorColumn).
+func (q *MessageSearchQuery) WithSurvivorThread() *MessageSearchQuery {
+	q.readSurvivor = true
+
+	return q
+}
+
 func (q *MessageSearchQuery) WithLimit(limit int) *MessageSearchQuery {
 	if limit > 0 && limit <= 100 {
 		q.paginatorCfg.Limit = uint64(limit)
@@ -162,6 +174,11 @@ func (q *MessageSearchQuery) WithLimit(limit int) *MessageSearchQuery {
 }
 
 func (q *MessageSearchQuery) ToSQL() (string, []any, error) {
+	if q.readSurvivor {
+		q.base = q.base.Column(survivorColumn(q.callerID))
+		q.readSurvivor = false
+	}
+
 	if len(q.fields) == 0 {
 		q.fields = defaultFields
 	}
