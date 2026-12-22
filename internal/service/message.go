@@ -403,13 +403,15 @@ func (s *MessageService) SendDocument(ctx context.Context, in *dto.SendDocumentR
 		attachments[i] = doc
 	}
 
-	if err := s.mediaProcessor.Process(ctx, in.DomainID, attachments); err != nil {
+	owner := fileOwner(in.From)
+
+	if err := s.mediaProcessor.Process(ctx, in.DomainID, owner, attachments); err != nil {
 		log.Error("processing input media", "error", err)
 
 		return nil, err
 	}
 
-	filesMetadata, err := s.mediaProcessor.FetchFileLinksWithMetadata(ctx, in.DomainID, attachments)
+	filesMetadata, err := s.mediaProcessor.FetchFileLinksWithMetadata(ctx, in.DomainID, owner, attachments)
 	if err != nil {
 		return nil, errors.Wrap(err, errors.WithID("service.message.send_document"))
 	}
@@ -740,7 +742,7 @@ func (s *MessageService) SendInteractive(ctx context.Context, msg *model.Message
 			attachments = append(attachments, img)
 		}
 
-		if err := s.mediaProcessor.Process(ctx, int64(msg.DomainID), attachments); err != nil {
+		if err := s.mediaProcessor.Process(ctx, int64(msg.DomainID), "", attachments); err != nil {
 			log.ErrorContext(ctx, "media_process_failed", "err", err)
 
 			return nil, errors.Internal(
@@ -1444,6 +1446,18 @@ func (s *MessageService) assertDocumentsBelongToThread(ctx context.Context, thre
 	}
 
 	return nil
+}
+
+func fileOwner(from shared.Peer) string {
+	if from.Identity != nil && from.Identity.ViaInfo != nil && from.Identity.ViaInfo.ID != "" {
+		return from.Identity.ViaInfo.ID
+	}
+
+	if from.Identity != nil && from.Identity.Issuer == shared.IssuerWebitel {
+		return ""
+	}
+
+	return from.ID.String()
 }
 
 func (s *MessageService) mapDocumentInputs(dtoDocs []*dto.Document) []model.DocumentInput {
