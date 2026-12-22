@@ -46,6 +46,15 @@ type storageProcessor struct {
 	client *storageclient.Client
 }
 
+func fileLinkQuery(owner string) map[string]string {
+	query := map[string]string{requireChannelParam: chatChannelName}
+	if owner != "" {
+		query[requireReferenceParam] = owner
+	}
+
+	return query
+}
+
 func NewMediaProcessor(client *storageclient.Client) MediaProcessor {
 	return &storageProcessor{client: client}
 }
@@ -127,10 +136,7 @@ func (p *storageProcessor) FetchFileLinksWithMetadata(ctx context.Context, domai
 				Action:   "download",
 				Source:   "file",
 				Metadata: true,
-				Query: map[string]string{
-					requireChannelParam:   chatChannelName,
-					requireReferenceParam: owner,
-				},
+				Query:    fileLinkQuery(owner),
 			})
 			if err != nil {
 				if st, ok := status.FromError(err); ok {
