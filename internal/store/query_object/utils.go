@@ -246,3 +246,21 @@ func mergedThreadIDsFilter(column string, threadIDs []uuid.UUID) sq.Sqlizer {
 		select id from merged
 	))`), threadIDs)
 }
+
+// memberThreadsFilter matches rows of the threads the contact is an active
+// member of and of every thread absorbed into them. The array is uncorrelated,
+// so Postgres computes it once per query.
+func memberThreadsFilter(column string, contactID uuid.UUID) sq.Sqlizer {
+	return sq.Expr(CompactSQL(column+` = any(array(
+		with recursive merged(id) as (
+			select member.thread_id
+			from `+ThreadDialogTable+` member
+			where member.member_id = ?::uuid and member.deleted_at is null
+			union
+			select m.absorbed_thread_id
+			from `+ThreadMergeTable+` m
+			join merged on m.survivor_thread_id = merged.id
+		)
+		select id from merged
+	))`), contactID)
+}

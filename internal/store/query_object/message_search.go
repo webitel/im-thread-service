@@ -111,6 +111,9 @@ func (q *MessageSearchQuery) WithSystemMessageAllowList(allowedTypes []string) *
 	return q
 }
 
+// WithCallerScope lets an active member search what the thread history shows
+// them: the whole thread and the threads absorbed into it, also messages older
+// than the membership. A closed membership covers only its own period.
 func (q *MessageSearchQuery) WithCallerScope(callerID uuid.UUID) *MessageSearchQuery {
 	if callerID == uuid.Nil {
 		return q
@@ -118,16 +121,16 @@ func (q *MessageSearchQuery) WithCallerScope(callerID uuid.UUID) *MessageSearchQ
 
 	q.callerID = callerID
 
-	q.base = q.base.Where(`
-		exists (
+	q.base = q.base.Where(sq.Or{
+		memberThreadsFilter("thread_id", callerID),
+		sq.Expr(CompactSQL(`exists (
 			select 1
 			from `+ThreadDialogTable+` acl
 			where acl.thread_id = v_messages.thread_id
 			and acl.member_id = ?::uuid
-			and v_messages.created_at >= acl.created_at
-			and (acl.deleted_at is null or v_messages.created_at <= acl.deleted_at)
-		)
-	`, callerID)
+			and v_messages.created_at between acl.created_at and acl.deleted_at
+		)`), callerID),
+	})
 
 	return q
 }

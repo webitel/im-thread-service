@@ -112,8 +112,13 @@ absorbed thread, `thread_id` = `origin_thread_id` = the absorbed thread it was
 posted in; for a message of the requested thread, `origin_thread_id` is empty.
 A client shows a message whose `origin_thread_id` is set in the requested
 (survivor) window. They are read-only: reactions, edit and reply are
-not supported on them. The caller check of the history read is unchanged
-(member of the requested thread).
+not supported on them.
+
+Access: the history requires an active membership of the requested thread.
+`SearchMessages` lets an active member search the same messages (the whole
+thread and everything absorbed into it, also what is older than the
+membership: the target of a merge joins the survivor after the guest's
+messages); a closed membership covers only its own period.
 
 ## ResolveThread
 
