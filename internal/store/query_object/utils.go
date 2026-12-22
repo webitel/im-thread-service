@@ -264,3 +264,41 @@ func memberThreadsFilter(column string, contactID uuid.UUID) sq.Sqlizer {
 		select id from merged
 	))`), contactID)
 }
+
+// maxMergeDepth stops the walk on a cycle, which the merge never creates anyway.
+const maxMergeDepth = 100
+
+// survivorColumn is the last thread in the merge chain of the message's thread
+// where the caller is an active member, so that the caller can open it; null
+// when there is none. Without a caller it is the end of the chain.
+func survivorColumn(callerID uuid.UUID) sq.Sqlizer {
+	args := []any{maxMergeDepth}
+	membership := ""
+
+	if callerID != uuid.Nil {
+		membership = `where exists (
+			select 1 from ` + ThreadDialogTable + ` member
+			where member.thread_id = chain.id and member.member_id = ?::uuid and member.deleted_at is null
+		)`
+
+		args = append(args, callerID)
+	}
+
+	return sq.Expr(CompactSQL(`(
+		with recursive chain(id, depth) as (
+			select m.survivor_thread_id, 1
+			from `+ThreadMergeTable+` m
+			where m.absorbed_thread_id = v_messages.thread_id
+			union all
+			select m.survivor_thread_id, chain.depth + 1
+			from `+ThreadMergeTable+` m
+			join chain on m.absorbed_thread_id = chain.id
+			where chain.depth < ?
+		)
+		select chain.id
+		from chain
+		`+membership+`
+		order by chain.depth desc
+		limit 1
+	) as survivor_thread_id`), args...)
+}

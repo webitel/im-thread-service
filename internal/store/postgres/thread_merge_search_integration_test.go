@@ -16,9 +16,10 @@ import (
 	queryobject "github.com/webitel/im-thread-service/internal/store/query_object"
 )
 
-// Integration tests for the message search scope after contact merges, in one rolled-back transaction with synthetic data.
+// Integration tests for the message search scope and the survivor thread after
+// contact merges, in one rolled-back transaction with synthetic data.
 //
-//	POSTGRES_DSN=postgres://... go test -tags=integration -run MergedSearch ./internal/store/postgres/ -count=1 -v
+//	POSTGRES_DSN=postgres://... go test -tags=integration -run 'MergedSearch|SurvivorThread' ./internal/store/postgres/ -count=1 -v
 
 func recordMerge(t *testing.T, tx pgx.Tx, absorbed, survivor uuid.UUID) {
 	t.Helper()
@@ -131,6 +132,64 @@ func TestThreadMerge_MergedSearchScope_Integration(t *testing.T) {
 			}
 
 			assert.ElementsMatch(t, tt.want, got)
+		})
+	}
+}
+
+func TestThreadMerge_SurvivorThread_Integration(t *testing.T) {
+	tx := rolledBackTx(t)
+	customer := uuid.New()
+
+	survivor := newITThread(t, tx, customer)
+	middle := newITThread(t, tx, customer)
+	first := newITThread(t, tx, customer)
+	sibling := newITThread(t, tx, customer)
+	unrelated := newITThread(t, tx, customer)
+
+	recordMerge(t, tx, first.id, middle.id)
+	recordMerge(t, tx, middle.id, survivor.id)
+	recordMerge(t, tx, sibling.id, survivor.id)
+
+	type threads struct{ stored, survivor uuid.UUID }
+
+	all := []*itThread{survivor, middle, first, sibling, unrelated}
+	want := map[uuid.UUID]threads{}
+	ids := make([]uuid.UUID, 0, len(all))
+
+	for _, th := range all {
+		id, _ := th.message(t, model.MessageTypeText, customer, nil)
+		ids = append(ids, id)
+		want[id] = threads{stored: th.id}
+	}
+
+	for _, i := range []int{1, 2, 3} {
+		want[ids[i]] = threads{stored: want[ids[i]].stored, survivor: survivor.id}
+	}
+
+	fields := []string{"id", "thread_id"}
+	queries := map[string]queryobject.QueryObject{
+		"search messages": queryobject.NewMessageSearchQuery().WithFields(fields).WithCallerScope(customer).WithSurvivorThread(),
+		"history":         queryobject.NewMessageHistoryQuery().WithFields(fields).WithIDsFilter(ids...).WithSurvivorThread(),
+	}
+
+	for name, query := range queries {
+		// Sequential: the subtests share one transaction.
+		t.Run(name, func(t *testing.T) {
+			messages, err := NewMessageHistoryStore(tx).Search(t.Context(), query)
+			require.NoError(t, err)
+
+			got := map[uuid.UUID]threads{}
+
+			for _, m := range messages {
+				item := threads{stored: m.ThreadID}
+				if m.SurvivorThreadID != nil {
+					item.survivor = *m.SurvivorThreadID
+				}
+
+				got[m.ID] = item
+			}
+
+			assert.Equal(t, want, got)
 		})
 	}
 }

@@ -102,17 +102,23 @@ still a member of.
 
 `SearchThreadMessagesHistory` and `SearchMessages` expand the thread filter
 recursively through `thread_merge` (absorbed → survivor chains; `UNION` stops
-on cycles). Messages of absorbed threads keep their own `thread_id` and `seq`
-and carry `HistoryMessage.origin_thread_id` when their thread is not one of
-the requested ones.
+on cycles).
 
-Implemented semantics of `origin_thread_id` (the proto comment reads as if
-`thread_id` were rewritten to the survivor; it is not): for a message of an
-absorbed thread, `thread_id` = `origin_thread_id` = the absorbed thread it was
-posted in; for a message of the requested thread, `origin_thread_id` is empty.
-A client shows a message whose `origin_thread_id` is set in the requested
-(survivor) window. They are read-only: reactions, edit and reply are
-not supported on them.
+A message of an absorbed thread is returned with `thread_id` = the requested
+thread and `origin_thread_id` = the absorbed thread it was posted in. Without a
+thread filter `thread_id` is the last survivor in the chain where the caller is
+an active member. When there is none (an operator of the absorbed thread who
+was never added to the survivor), the message keeps its own `thread_id` and
+`origin_thread_id` is empty, as for any other message. The merge target is no
+longer a member of the absorbed thread, so a client must open `thread_id`,
+never `origin_thread_id`.
+Without a thread filter both need `thread_id` among the requested `fields`
+(or no `fields` at all).
+
+Such messages keep the `seq` of the absorbed thread, so `seq` may repeat under
+one `thread_id`: skip messages with `origin_thread_id` when computing read
+state by `seq`. They are read-only: reactions, edit and reply are not
+supported on them.
 
 Access: the history requires an active membership of the requested thread.
 `SearchMessages` lets an active member search the same messages (the whole
