@@ -1453,6 +1453,10 @@ func fileOwner(from shared.Peer) string {
 		return from.Identity.ViaInfo.ID
 	}
 
+	if from.Identity != nil && from.Identity.Issuer == shared.IssuerWebitel {
+		return ""
+	}
+
 	return from.ID.String()
 }
 
