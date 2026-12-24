@@ -23,6 +23,7 @@ const (
 	MessageHistory_SearchLeftThreadsMessageHistory_FullMethodName = "/webitel.im.service.thread.v1.MessageHistory/SearchLeftThreadsMessageHistory"
 	MessageHistory_SearchMessages_FullMethodName                  = "/webitel.im.service.thread.v1.MessageHistory/SearchMessages"
 	MessageHistory_GetMessageRevisions_FullMethodName             = "/webitel.im.service.thread.v1.MessageHistory/GetMessageRevisions"
+	MessageHistory_CheckFileAccess_FullMethodName                 = "/webitel.im.service.thread.v1.MessageHistory/CheckFileAccess"
 )
 
 // MessageHistoryClient is the client API for MessageHistory service.
@@ -40,6 +41,11 @@ type MessageHistoryClient interface {
 	// Returns the edit and deletion history of a single message, oldest first.
 	// Readable by every member of the thread the message belongs to.
 	GetMessageRevisions(ctx context.Context, in *GetMessageRevisionsRequest, opts ...grpc.CallOption) (*GetMessageRevisionsResponse, error)
+	// Finds a message carrying the stored file that the caller may read: an
+	// active member of its thread (or of a thread that absorbed it), a member
+	// who left and saw the message during their membership, or a contact with
+	// an active preview. NOT_FOUND when there is none.
+	CheckFileAccess(ctx context.Context, in *CheckFileAccessRequest, opts ...grpc.CallOption) (*CheckFileAccessResponse, error)
 }
 
 type messageHistoryClient struct {
@@ -90,6 +96,16 @@ func (c *messageHistoryClient) GetMessageRevisions(ctx context.Context, in *GetM
 	return out, nil
 }
 
+func (c *messageHistoryClient) CheckFileAccess(ctx context.Context, in *CheckFileAccessRequest, opts ...grpc.CallOption) (*CheckFileAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckFileAccessResponse)
+	err := c.cc.Invoke(ctx, MessageHistory_CheckFileAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MessageHistoryServer is the server API for MessageHistory service.
 // All implementations must embed UnimplementedMessageHistoryServer
 // for forward compatibility.
@@ -105,6 +121,11 @@ type MessageHistoryServer interface {
 	// Returns the edit and deletion history of a single message, oldest first.
 	// Readable by every member of the thread the message belongs to.
 	GetMessageRevisions(context.Context, *GetMessageRevisionsRequest) (*GetMessageRevisionsResponse, error)
+	// Finds a message carrying the stored file that the caller may read: an
+	// active member of its thread (or of a thread that absorbed it), a member
+	// who left and saw the message during their membership, or a contact with
+	// an active preview. NOT_FOUND when there is none.
+	CheckFileAccess(context.Context, *CheckFileAccessRequest) (*CheckFileAccessResponse, error)
 	mustEmbedUnimplementedMessageHistoryServer()
 }
 
@@ -126,6 +147,9 @@ func (UnimplementedMessageHistoryServer) SearchMessages(context.Context, *Search
 }
 func (UnimplementedMessageHistoryServer) GetMessageRevisions(context.Context, *GetMessageRevisionsRequest) (*GetMessageRevisionsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetMessageRevisions not implemented")
+}
+func (UnimplementedMessageHistoryServer) CheckFileAccess(context.Context, *CheckFileAccessRequest) (*CheckFileAccessResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CheckFileAccess not implemented")
 }
 func (UnimplementedMessageHistoryServer) mustEmbedUnimplementedMessageHistoryServer() {}
 func (UnimplementedMessageHistoryServer) testEmbeddedByValue()                        {}
@@ -220,6 +244,24 @@ func _MessageHistory_GetMessageRevisions_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MessageHistory_CheckFileAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckFileAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MessageHistoryServer).CheckFileAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MessageHistory_CheckFileAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MessageHistoryServer).CheckFileAccess(ctx, req.(*CheckFileAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MessageHistory_ServiceDesc is the grpc.ServiceDesc for MessageHistory service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -242,6 +284,10 @@ var MessageHistory_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMessageRevisions",
 			Handler:    _MessageHistory_GetMessageRevisions_Handler,
+		},
+		{
+			MethodName: "CheckFileAccess",
+			Handler:    _MessageHistory_CheckFileAccess_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
