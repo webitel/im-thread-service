@@ -36,6 +36,7 @@ type MessageHistorySearcher interface {
 	SearchLeftThreads(ctx context.Context, req *dto.LeftThreadsMessageHistoryInputDTO) (model.MessageSlice, queryobject.PageInfo[queryobject.MessageHistoryCursor], error)
 
 	GetRevisions(ctx context.Context, req *dto.GetMessageRevisionsRequest) ([]*model.MessageChangeEntry, error)
+	CheckFileAccess(ctx context.Context, req *dto.CheckFileAccessRequest) (*model.FileAccess, error)
 }
 
 type (

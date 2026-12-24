@@ -26,6 +26,10 @@ var ErrReactionNotAllowed = errors.New("reaction not allowed")
 // or active preview owner of its thread.
 var ErrMessageNotVisible = errors.New("message not visible to caller")
 
+// ErrFileNotVisible is returned by FileAccessStore.Find when no message of the
+// domain carrying the file is readable by the caller.
+var ErrFileNotVisible = errors.New("file not visible to caller")
+
 // ErrPreviewNotActive is returned by ThreadPreviewStore when no active preview
 // (revoked_at is null and expires_at > now()) matches, or it is no longer active.
 var ErrPreviewNotActive = errors.New("thread preview is not active")
@@ -205,6 +209,15 @@ type MessageHistory interface {
 
 type MessageRevisionStore interface {
 	Search(ctx context.Context, messageID uuid.UUID, domainID int32, callerID uuid.UUID) ([]*model.MessageChangeEntry, error)
+}
+
+// FileAccessStore finds the newest non-deleted message carrying a stored file
+// that the caller may read: a message of a thread where the caller is an
+// active member or holds an active preview (absorbed threads included), or a
+// message sent during a membership the caller has left. systemCall accepts
+// any message of the domain.
+type FileAccessStore interface {
+	Find(ctx context.Context, fileID int64, domainID int32, callerID uuid.UUID, systemCall bool) (*model.FileAccess, error)
 }
 
 type DirectThreadDialogOrchestration interface {
