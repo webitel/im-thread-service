@@ -258,6 +258,22 @@ func MapGetMessageRevisionsRequest2DTO(in *impb.GetMessageRevisionsRequest) *dto
 	}
 }
 
+func MapCheckFileAccessRequest2DTO(in *impb.CheckFileAccessRequest) *dto.CheckFileAccessRequest {
+	return &dto.CheckFileAccessRequest{
+		FileID:     in.GetFileId(),
+		DomainID:   in.GetDomainId(),
+		CallerID:   utils.IDsParser(in.GetCallerId()),
+		SystemCall: in.GetSystemCall(),
+	}
+}
+
+func MapFileAccess2CheckFileAccessResponse(in *model.FileAccess) *impb.CheckFileAccessResponse {
+	return &impb.CheckFileAccessResponse{
+		MessageId: in.MessageID.String(),
+		ThreadId:  in.ThreadID.String(),
+	}
+}
+
 func MapRevisions2GetMessageRevisionsResponse(entries []*model.MessageChangeEntry) *impb.GetMessageRevisionsResponse {
 	return &impb.GetMessageRevisionsResponse{
 		Items: utils.Map(entries, mapMessageChangeEntry),

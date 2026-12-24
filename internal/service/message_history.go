@@ -24,16 +24,53 @@ type MessageRevisionStore interface {
 	Search(ctx context.Context, messageID uuid.UUID, domainID int32, callerID uuid.UUID) ([]*model.MessageChangeEntry, error)
 }
 
+type FileAccessStore interface {
+	Find(ctx context.Context, fileID int64, domainID int32, callerID uuid.UUID, systemCall bool) (*model.FileAccess, error)
+}
+
 type MessageHistoryService struct {
 	messageHistoryStore  MessageHistoryStore
 	messageRevisionStore MessageRevisionStore
+	fileAccessStore      FileAccessStore
 }
 
-func NewMessageHistory(messageHistoryStore store.MessageHistory, messageRevisionStore store.MessageRevisionStore) *MessageHistoryService {
+func NewMessageHistory(
+	messageHistoryStore store.MessageHistory,
+	messageRevisionStore store.MessageRevisionStore,
+	fileAccessStore store.FileAccessStore,
+) *MessageHistoryService {
 	return &MessageHistoryService{
 		messageHistoryStore:  messageHistoryStore,
 		messageRevisionStore: messageRevisionStore,
+		fileAccessStore:      fileAccessStore,
 	}
+}
+
+func (s *MessageHistoryService) CheckFileAccess(ctx context.Context, in *dto.CheckFileAccessRequest) (*model.FileAccess, error) {
+	const op = "service.message_history.check_file_access"
+
+	if in == nil || in.FileID <= 0 {
+		return nil, errors.InvalidArgument("file id is required", errors.WithID(op))
+	}
+
+	if in.DomainID <= 0 {
+		return nil, errors.InvalidArgument("domain is required", errors.WithID(op))
+	}
+
+	if !in.SystemCall && in.CallerID == uuid.Nil {
+		return nil, errors.InvalidArgument("caller identity is required", errors.WithID(op))
+	}
+
+	access, err := s.fileAccessStore.Find(ctx, in.FileID, in.DomainID, in.CallerID, in.SystemCall)
+	if err != nil {
+		if errors.Is(err, store.ErrFileNotVisible) {
+			return nil, errors.NotFound("file not found", errors.WithID(op+".not_found"))
+		}
+
+		return nil, err
+	}
+
+	return access, nil
 }
 
 func (s *MessageHistoryService) GetRevisions(ctx context.Context, in *dto.GetMessageRevisionsRequest) ([]*model.MessageChangeEntry, error) {

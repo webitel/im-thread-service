@@ -17,6 +17,7 @@ type MessageHistoryService interface {
 	SearchMessages(ctx context.Context, req *dto.SearchMessagesInputDTO) (model.MessageSlice, queryobject.PageInfo[queryobject.MessageHistoryCursor], error)
 	SearchLeftThreads(ctx context.Context, req *dto.LeftThreadsMessageHistoryInputDTO) (model.MessageSlice, queryobject.PageInfo[queryobject.MessageHistoryCursor], error)
 	GetRevisions(ctx context.Context, req *dto.GetMessageRevisionsRequest) ([]*model.MessageChangeEntry, error)
+	CheckFileAccess(ctx context.Context, req *dto.CheckFileAccessRequest) (*model.FileAccess, error)
 }
 
 // UpdatesCursors reads a contact's GetUpdates cursor, handed out with reads so a client
@@ -155,4 +156,13 @@ func (s *MessageHistoryServer) SearchLeftThreadsMessageHistory(ctx context.Conte
 	}
 
 	return resp, nil
+}
+
+func (s *MessageHistoryServer) CheckFileAccess(ctx context.Context, req *impb.CheckFileAccessRequest) (*impb.CheckFileAccessResponse, error) {
+	access, err := s.messageHistorySearcher.CheckFileAccess(ctx, mapper.MapCheckFileAccessRequest2DTO(req))
+	if err != nil {
+		return nil, err
+	}
+
+	return mapper.MapFileAccess2CheckFileAccessResponse(access), nil
 }

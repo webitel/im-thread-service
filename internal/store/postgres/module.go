@@ -52,6 +52,10 @@ var Module = fx.Module("store",
 			fx.As(new(store.MessageRevisionStore)),
 		),
 		fx.Annotate(
+			NewFileAccessStore,
+			fx.As(new(store.FileAccessStore)),
+		),
+		fx.Annotate(
 			NewDirectThreadDialogOrchestration,
 			fx.As(new(store.DirectThreadDialogOrchestration)),
 		),

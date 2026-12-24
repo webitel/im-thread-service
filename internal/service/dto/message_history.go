@@ -97,6 +97,13 @@ type (
 		CallerID  uuid.UUID
 	}
 
+	CheckFileAccessRequest struct {
+		FileID     int64
+		DomainID   int32
+		CallerID   uuid.UUID
+		SystemCall bool
+	}
+
 	LeftThreadsMessageHistoryInputDTO struct {
 		DomainID   int
 		Fields     []string
