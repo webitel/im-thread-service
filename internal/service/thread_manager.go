@@ -149,6 +149,8 @@ func (t *ThreadManagementService) Get(ctx context.Context, req *dto.ThreadGetReq
 		return nil, err
 	}
 
+	t.enrichReadStates(ctx, req.CallerID, firstDomainID([]int{req.DomainID}), []*model.Thread{thread})
+
 	return thread, nil
 }
 

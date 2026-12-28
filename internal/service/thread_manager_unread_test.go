@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/google/uuid"
@@ -148,6 +149,24 @@ func TestEnrichReadStates_ErrorLeavesEmpty(t *testing.T) {
 	svc.enrichReadStates(context.Background(), uuid.New(), 0, threads)
 
 	require.Empty(t, threads[0].ReadStates, "a read-state failure must not corrupt the thread")
+}
+
+func TestThreadGet_ReturnsReadStatesForCaller(t *testing.T) {
+	threadID, callerID, memberID := uuid.New(), uuid.New(), uuid.New()
+	states := []model.MemberReadState{{ThreadID: threadID, MemberID: memberID, DeliveredUpToSeq: 9, ReadUpToSeq: 8}}
+	statuses := &stubStatusStore{states: map[uuid.UUID][]model.MemberReadState{threadID: states}}
+	svc := &ThreadManagementService{tagHooks: &fakeTagHooks{}, logger: slog.Default(), uow: fakeUnitOfWork{
+		threadStore:        &fakeThreadStore{getResult: &model.Thread{ID: threadID}},
+		threadPreviewStore: &fakeThreadPreviewStore{canRead: true},
+		messageStatusStore: statuses,
+	}}
+
+	thread, err := svc.Get(context.Background(), &dto.ThreadGetRequest{ID: threadID, DomainID: 7, CallerID: callerID})
+
+	require.NoError(t, err)
+	require.Equal(t, states, thread.ReadStates)
+	require.Equal(t, int32(7), statuses.gotDomainID)
+	require.Equal(t, callerID, statuses.gotMemberID)
 }
 
 func TestGetUnreadSummary_RequiresSelfID(t *testing.T) {
