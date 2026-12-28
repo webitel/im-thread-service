@@ -29,9 +29,20 @@ func (d *Document) Validate() error {
 	}
 
 	if d.URL != "" {
-		if _, err := url.Parse(d.URL); err != nil {
-			return errors.InvalidArgument("provided invalid download URL", errors.WithCause(err), errors.WithID("dto.document.validate"))
-		}
+		return ValidateFileURL(d.URL)
+	}
+
+	return nil
+}
+
+func ValidateFileURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.InvalidArgument("provided invalid download URL", errors.WithCause(err), errors.WithID("dto.document.validate_file_url"))
+	}
+
+	if u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return errors.InvalidArgument("download URL must be an absolute http or https address", errors.WithID("dto.document.validate_file_url"))
 	}
 
 	return nil
@@ -99,7 +110,7 @@ func (sendDocumentRequest *SendDocumentRequest) Validate() error {
 		return errors.InvalidArgument("reply_to_message_id is not a valid uuid", errors.WithID("dto.document.validate"))
 	}
 
-	return nil
+	return sendDocumentRequest.Document.Validate()
 }
 
 type SendDocumentResponse struct {
