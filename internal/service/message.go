@@ -516,14 +516,35 @@ func (s *MessageService) Read(ctx context.Context, in *dto.ReadMessageRequest) e
 			return fmt.Errorf("read_message: %w", err)
 		}
 
-		// The horizon did not move: the thread is already read that far.
+		// The horizon did not move: a member has already read that far, anyone else has nothing to read.
 		if len(changes) == 0 {
-			return errors.New("already read up to this message",
-				errors.WithCode(codes.FailedPrecondition), errors.WithID("service.message.read.already_read"))
+			return checkUnmovedRead(txCtx, uow, receipt)
 		}
 
 		return dispatchStatusChangeEvents(txCtx, uow, changes)
 	})
+}
+
+func checkUnmovedRead(ctx context.Context, uow store.UnitOfWork, receipt *model.ReadReceipt) error {
+	members, err := uow.ThreadDialogStore().GetQuickView(ctx, &model.ThreadDialogStoreFilter{
+		ThreadIDs:  []uuid.UUID{receipt.ThreadID},
+		ContactIDs: []uuid.UUID{receipt.MemberID},
+		DomainID:   int(receipt.DomainID),
+	})
+	if err != nil {
+		return errors.Internal("checking thread membership", errors.WithCause(err), errors.WithID("service.message.read.membership"))
+	}
+
+	if len(members) == 0 {
+		return errThreadNotReadable("service.message.read.not_allowed")
+	}
+
+	// MarkRead resolves the seq of a message id in place; zero means there is no such message.
+	if receipt.UpToMessageID != uuid.Nil && receipt.UpToSeq == 0 {
+		return errors.NotFound("message not found", errors.WithID("service.message.read.message_not_found"))
+	}
+
+	return nil
 }
 
 func (s *MessageService) UpdateMessageDelivery(ctx context.Context, in *model.MessageDelivery) error {
