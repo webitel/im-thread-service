@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/pkg/errors"
@@ -252,7 +253,7 @@ func (p *storageProcessor) uploadFile(ctx context.Context, domainID int64, owner
 				Channel:  storage.UploadFileChannel_ChatChannel,
 			})
 			if err != nil {
-				resultChan <- fmt.Errorf("[MEDIA_PROCESSOR] storage: upload failed for %s: %w", model.RedactSecrets(item.GetURL()), err)
+				resultChan <- uploadError(item.GetURL(), err)
 
 				return
 			}
@@ -270,4 +271,20 @@ func (p *storageProcessor) uploadFile(ctx context.Context, domainID int64, owner
 	}()
 
 	return resultChan
+}
+
+func uploadError(fileURL string, err error) error {
+	opts := []errors.Wrapper{
+		errors.WithCause(fmt.Errorf("storage upload %s: %w", model.RedactSecrets(fileURL), err)),
+		errors.WithID("service.media_processor.upload_file"),
+	}
+
+	switch status.Code(err) { //nolint:exhaustive // only the codes caused by the client's file are singled out
+	case codes.InvalidArgument:
+		return errors.InvalidArgument("file cannot be downloaded from the provided URL", opts...)
+	case codes.FailedPrecondition:
+		return errors.InvalidArgument("file is rejected by the file policy", opts...)
+	default:
+		return errors.Internal("failed to upload file", opts...)
+	}
 }

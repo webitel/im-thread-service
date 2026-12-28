@@ -726,6 +726,12 @@ func (s *MessageService) SendContact(ctx context.Context, msg *model.Message) (*
 func (s *MessageService) SendInteractive(ctx context.Context, msg *model.Message) (*model.Message, error) {
 	log := s.logger.With("operation", "send_interactive")
 
+	if err := validateAttachmentURLs(msg); err != nil {
+		log.WarnContext(ctx, "attachment url rejected", "err", err)
+
+		return nil, err
+	}
+
 	if err := s.prepareMessageForSending(ctx, msg); err != nil {
 		log.ErrorContext(ctx, "prepare_message_failed", "err", err)
 
@@ -745,11 +751,7 @@ func (s *MessageService) SendInteractive(ctx context.Context, msg *model.Message
 		if err := s.mediaProcessor.Process(ctx, int64(msg.DomainID), "", attachments); err != nil {
 			log.ErrorContext(ctx, "media_process_failed", "err", err)
 
-			return nil, errors.Internal(
-				"media_process_failed",
-				errors.WithCause(err),
-				errors.WithID("service.message.save_interactive.media_process_failed"),
-			)
+			return nil, errors.Wrap(err, errors.WithID("service.message.save_interactive.media_process_failed"))
 		}
 	}
 
@@ -784,6 +786,30 @@ func (s *MessageService) SendInteractive(ctx context.Context, msg *model.Message
 	}
 
 	return savedMsg, nil
+}
+
+func validateAttachmentURLs(msg *model.Message) error {
+	for _, doc := range msg.Documents {
+		if doc.URL == "" {
+			continue
+		}
+
+		if err := dto.ValidateFileURL(doc.URL); err != nil {
+			return err
+		}
+	}
+
+	for _, img := range msg.Images {
+		if img.URL == "" {
+			continue
+		}
+
+		if err := dto.ValidateFileURL(img.URL); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (s *MessageService) SendInteractiveCallback(ctx context.Context, callback *model.InteractiveCallback) (*model.InteractiveCallback, error) {
