@@ -362,10 +362,15 @@ func (t *ThreadManagementService) SearchLeft(ctx context.Context, req *dto.Searc
 		WithKindFilter(req.Kinds...).
 		WithTagsFilter(req.MemberID, req.Tags...).
 		WithIDsFilter(req.IDs...).
-		WithSearchFilter(req.Q).
 		WithLimit(req.Size).
 		WithSort(req.Sort).
 		WithOffset(req.Page)
+
+	if req.QScope == model.ThreadSearchQueryScopeCounterparts {
+		query = query.WithCounterpartsSearchFilter(req.Q)
+	} else {
+		query = query.WithSearchFilter(req.Q)
+	}
 
 	threads, err := t.uow.ThreadStore().SearchLeft(ctx, query)
 	if err != nil {

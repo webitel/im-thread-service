@@ -143,7 +143,7 @@ func TestSearchLeftQuery_LastMessage_SkipsDeleted(t *testing.T) {
 		ToSQL()
 	require.NoError(t, err)
 
-	assertSQLContains(t, sql, "msg_i.deleted_at is null")
+	assertSQLContains(t, sql, "m.deleted_at is null and m.created_at between lm.joined_at and lm.left_at")
 }
 
 func TestSearchLeftQuery_LastMessage_PrefersNonSystem(t *testing.T) {
@@ -152,7 +152,7 @@ func TestSearchLeftQuery_LastMessage_PrefersNonSystem(t *testing.T) {
 		ToSQL()
 	require.NoError(t, err)
 
-	assertSQLContains(t, sql, fmt.Sprintf("order by (msg_i.type = %d), msg_i.created_at desc", model.MessageTypeSystem))
+	assertSQLContains(t, sql, fmt.Sprintf("order by (m.type = %d), m.created_at desc", model.MessageTypeSystem))
 }
 
 func TestSearchLeftQuery_Members_OverlapPeriod(t *testing.T) {
@@ -249,6 +249,7 @@ func TestSearchLeftQuery_Sort(t *testing.T) {
 		{name: "ended", sort: "+updated_at", wantSQL: "ORDER BY lm.left_at ASC, lm.id ASC"},
 		{name: "name", sort: "+subject", wantSQL: "ORDER BY coalesce(case when t.kind = 1 then ds.title else t.subject end, '') ASC, lm.id ASC"},
 		{name: "queue", sort: "-queue_name", wantSQL: "ORDER BY qr.name DESC NULLS LAST, lm.id ASC"},
+		{name: "counterpart", sort: "+counterpart_name", wantSQL: "ORDER BY cp.name ASC NULLS LAST, lm.id ASC"},
 		{name: "source", sort: "+source_name", wantSQL: "ORDER BY src.name ASC NULLS LAST, lm.id ASC"},
 	}
 
@@ -292,6 +293,74 @@ func TestSearchLeftQuery_WithSort_PrefixOptional(t *testing.T) {
 
 			assertSQLContains(t, sql, "ORDER BY "+tt.want)
 			assert.NotContains(t, sql, "lm.left_at DESC")
+		})
+	}
+}
+
+func TestSearchLeftQuery_LastMessage_CarriesAttachments(t *testing.T) {
+	t.Parallel()
+
+	sql, _, err := NewSearchLeftQueryObject(uuid.New()).
+		WithFields([]string{"id", "last_msg"}).
+		ToSQL()
+	require.NoError(t, err)
+
+	assert.Contains(t, sql, "im_message.message_documents")
+	assert.Contains(t, sql, "im_message.message_images")
+}
+
+func TestSearchLeftQuery_CounterpartName_BoundToPeriod(t *testing.T) {
+	t.Parallel()
+
+	member := uuid.New()
+
+	sql, _, err := NewSearchLeftQueryObject(member).
+		WithFields([]string{"id"}).
+		WithSort("-counterpart_name").
+		ToSQL()
+	require.NoError(t, err)
+
+	assertSQLContains(t, sql, "d.created_at <= lm.left_at and (d.deleted_at is null or d.deleted_at >= lm.joined_at)")
+	assertSQLContains(t, sql, "d.member_id <> '"+member.String()+"'::uuid")
+	assertSQLContains(t, sql, "ORDER BY cp.name DESC NULLS LAST, lm.id ASC")
+	assert.NotContains(t, sql, "as counterpart_name")
+}
+
+func TestSearchLeftQuery_WithCounterpartsSearchFilter(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		term      string
+		wantMatch bool
+	}{
+		{name: "matches counterparts", term: "john_1%", wantMatch: true},
+		{name: "empty is no-op", term: ""},
+		{name: "invalid utf8 is no-op", term: "\xff"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			member := uuid.New()
+
+			sql, args, err := NewSearchLeftQueryObject(member).
+				WithFields([]string{"id"}).
+				WithCounterpartsSearchFilter(tt.term).
+				ToSQL()
+			require.NoError(t, err)
+
+			if !tt.wantMatch {
+				assert.NotContains(t, sql, "ilike")
+
+				return
+			}
+
+			assertSQLContains(t, sql, "member.created_at <= lm.left_at and (member.deleted_at is null or member.deleted_at >= lm.joined_at)")
+			assertSQLContains(t, sql, "member.member_id <> '"+member.String()+"'::uuid")
+			assert.NotContains(t, sql, "t.subject")
+			assert.Contains(t, argValues(args), `%john\_1\%%`)
 		})
 	}
 }

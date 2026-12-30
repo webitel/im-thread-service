@@ -179,6 +179,7 @@ func (s *ThreadInConverter) ConvertSearchLeft(in *impb.SearchLeftRequest) (*dto.
 		Tags:     in.GetTags(),
 		IDs:      ids,
 		Q:        in.GetQ(),
+		QScope:   convertQueryScope(in.GetQScope()),
 		Size:     int(in.GetSize()),
 		Sort:     in.GetSort(),
 		Page:     int(in.GetPage()),
