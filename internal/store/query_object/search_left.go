@@ -17,6 +17,12 @@ const (
 	searchLeftLinkSource
 	searchLeftLinkQueue
 	searchLeftLinkDirectSettings
+	searchLeftLinkCounterpart
+)
+
+const (
+	searchLeftDialogOverlap  = "%[1]s.created_at <= lm.left_at and (%[1]s.deleted_at is null or %[1]s.deleted_at >= lm.joined_at)"
+	searchLeftMessageOverlap = " and m.created_at between lm.joined_at and lm.left_at"
 )
 
 var searchLeftSubjectExpr = fmt.Sprintf(
@@ -26,12 +32,14 @@ var searchLeftSubjectExpr = fmt.Sprintf(
 
 type searchLeftQueryObject struct {
 	*baseQueryObject[*searchLeftQueryObject]
+
+	memberID uuid.UUID
 }
 
 func NewSearchLeftQueryObject(memberID uuid.UUID) *searchLeftQueryObject {
 	from := fmt.Sprintf("%s %s", ThreadTable, threadAlias)
 
-	obj := new(searchLeftQueryObject)
+	obj := &searchLeftQueryObject{memberID: memberID}
 	obj.baseQueryObject = newBaseQueryObject(from, obj)
 
 	obj.builder = obj.builder.Prefix(fmt.Sprintf(`
@@ -104,6 +112,13 @@ func (q *searchLeftQueryObject) FieldsMetadata() map[string]fieldMetadata {
 			aliasedExpr:  searchLeftSubjectExpr + " as subject",
 			requiresJoin: searchLeftLinkDirectSettings,
 			sortable:     true,
+		},
+		"counterpart_name": {
+			sqlExpr:      threadCounterpartAlias + ".name",
+			requiresJoin: searchLeftLinkCounterpart,
+			sortable:     true,
+			nullsLast:    true,
+			sortOnly:     true,
 		},
 		"duration": {
 			sqlExpr:  "(lm.left_at - lm.joined_at)",
@@ -186,6 +201,10 @@ func (q *searchLeftQueryObject) EnsureJoins(requiredJoin int) {
 	if requiredJoin&searchLeftLinkQueue != 0 {
 		q.linkQueue()
 	}
+
+	if requiredJoin&searchLeftLinkCounterpart != 0 {
+		q.linkCounterpart()
+	}
 }
 
 func (q *searchLeftQueryObject) ToSQL() (string, []any, error) {
@@ -229,6 +248,32 @@ func (q *searchLeftQueryObject) WithSearchFilter(term string) *searchLeftQueryOb
 
 	q.EnsureJoins(searchLeftLinkDirectSettings)
 	q.builder = q.builder.Where(searchLeftSubjectExpr+" ilike ?", LikeContains(term))
+
+	return q
+}
+
+// WithCounterpartsSearchFilter matches term only against the display names of the other participants
+// whose membership overlapped the period. Empty or invalid UTF-8 term is a no-op.
+func (q *searchLeftQueryObject) WithCounterpartsSearchFilter(term string) *searchLeftQueryObject {
+	if term == "" || !utf8.ValidString(term) {
+		return q
+	}
+
+	caller := uuidLiteral(q.memberID)
+
+	q.builder = q.builder.Where(
+		fmt.Sprintf(`exists (
+			select 1
+			from %[2]s member
+			join %[3]s cpc on cpc.id = member.member_id
+			where member.thread_id = %[1]s.id
+			and %[6]s
+			and member.member_id <> %[4]s
+			and (%[5]s) ilike ?
+		)`, threadAlias, ThreadDialogTable, ContactTable, caller, counterpartDisplayExpr("cpc", caller),
+			fmt.Sprintf(searchLeftDialogOverlap, "member")),
+		LikeContains(term),
+	)
 
 	return q
 }
@@ -299,12 +344,11 @@ func (q *searchLeftQueryObject) linkMembersLateral() {
 				       td_src.id, td_src.member_id, td_src.created_at, td_src.updated_at, td_src.thread_role
 				from %[2]s td_src
 				where td_src.thread_id = %[3]s.id
-				  and td_src.created_at <= lm.left_at
-				  and (td_src.deleted_at is null or td_src.deleted_at >= lm.joined_at)
+				  and %[4]s
 				order by td_src.member_id, td_src.deleted_at desc nulls last
 			) %[1]s
 		) m on true
-	`, threadThreadDialogAlias, ThreadDialogTable, threadAlias))
+	`, threadThreadDialogAlias, ThreadDialogTable, threadAlias, fmt.Sprintf(searchLeftDialogOverlap, "td_src")))
 }
 
 func (q *searchLeftQueryObject) linkLastMessageLateral() {
@@ -313,25 +357,21 @@ func (q *searchLeftQueryObject) linkLastMessageLateral() {
 	}
 
 	q.join |= searchLeftLinkLastMessageLateral
-	q.builder = q.builder.LeftJoin(fmt.Sprintf(`
-		lateral (
-			select jsonb_build_object(
-				'id', msg_i.id,
-				'sender_id', msg_i.sender_id,
-				'type', msg_i.type,
-				'body', msg_i.body,
-				'metadata', msg_i.metadata,
-				'created_at', msg_i.created_at,
-				'updated_at', msg_i.updated_at
-			) as last_msg
-			from im_message.messages msg_i
-			where msg_i.thread_id = t.id
-			  and msg_i.created_at between lm.joined_at and lm.left_at
-			  and msg_i.deleted_at is null
-			order by (msg_i.type = %d), msg_i.created_at desc
-			limit 1
-		) msg on true
-	`, model.MessageTypeSystem))
+	q.builder = q.builder.LeftJoin(lastMessageLateral(
+		"last_msg", "msg", searchLeftMessageOverlap,
+		fmt.Sprintf("(m.type = %d), m.created_at desc", systemMessageType),
+	))
+}
+
+func (q *searchLeftQueryObject) linkCounterpart() {
+	if q.join&searchLeftLinkCounterpart != 0 {
+		return
+	}
+
+	q.join |= searchLeftLinkCounterpart
+	q.builder = q.builder.LeftJoin(counterpartLateral(
+		uuidLiteral(q.memberID), fmt.Sprintf(searchLeftDialogOverlap, "d"),
+	))
 }
 
 func (q *searchLeftQueryObject) linkSource() {
